@@ -45,9 +45,11 @@ While working on the app, set `TODO_DIR` to point it at another folder, so it ne
 TODO_DIR=/tmp/todo-test cargo run -p todo-app
 ```
 
+`TODO_APPEARANCE=light` or `TODO_APPEARANCE=dark` forces an appearance, for checking both.
+
 ## Layout
 
 - `crates/todo-core`: the file format and date rules, with tests. No UI.
-- `crates/todo-app`: the egui app: screens, the store, undo and file watching.
+- `crates/todo-app`: the egui app: screens, the look (`theme.rs`), the store, undo and file watching.
 - `Templates/`: the starter files the app installs in the list folder.
 - `scripts/bundle.sh`: builds `Todo.app`.

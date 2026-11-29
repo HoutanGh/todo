@@ -71,11 +71,11 @@ impl Choice {
         match self {
             Choice::Today => "Today",
             Choice::Tomorrow => "Tomorrow",
-            Choice::ThisWeek => "This week",
-            Choice::NextWeek => "Next week",
-            Choice::ThisMonth => "This month",
-            Choice::NextMonth => "Next month",
-            Choice::By(_) => "By a date…",
+            Choice::ThisWeek => "This Week",
+            Choice::NextWeek => "Next Week",
+            Choice::ThisMonth => "This Month",
+            Choice::NextMonth => "Next Month",
+            Choice::By(_) => "By a Date…",
             Choice::Someday => "Someday",
         }
     }

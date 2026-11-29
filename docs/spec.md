@@ -36,7 +36,9 @@ A new day starts at midnight, local time. Weeks start on Monday.
 A sidebar with Today, Upcoming, Someday and Done.
 
 ```
-Today · Tue 1 Dec
+Today
+Tuesday 1 December
+  +  New todo                   Today ⌄
   ○ Call the dentist
   ○ Reply to Sam                from Fri
 Due
@@ -51,6 +53,14 @@ This month
 - **Upcoming:** future days, grouped by date ("Tomorrow · Wed 2 Dec", "Fri 11 Dec"), then future weeks ("Next week", "Week of 14 Dec") and months ("January"). Deadlines live in Due, not here.
 - **Someday:** todos with no "when".
 - **Done:** ticked-off todos, newest first, grouped by the day they were done.
+
+### Look
+
+- Quiet and minimal, close to Apple's own apps. There's no title bar: the window buttons sit over a light sidebar, and the window moves by dragging its top edge.
+- Large bold screen titles, with today's full date under "Today". Small grey section titles. Rows separated by hairlines.
+- The Mac's system font (SF Pro).
+- Follows light and dark mode, and the accent color chosen in System Settings. The accent only marks ticked-off circles, the add field and the Save button; everything else is grey. Late deadlines are red.
+- Selected rows and screens get a soft grey highlight.
 
 ### In the app
 
@@ -93,6 +103,7 @@ What `AGENTS.md` tells the agent:
   - **`todo-core`**, a library: the file format and the date rules, with no UI, so `cargo test` runs in seconds.
   - **`todo-app`**, the app (the `todo` binary): screens, the store, undo and file watching.
 - Tests use Rust's built-in tests and live in `todo-core`.
+- Setting `TODO_APPEARANCE` to `light` or `dark` forces that appearance, for checking both.
 - Not on the Mac App Store. Run it with `cargo run` while building it. `scripts/bundle.sh` builds `Todo.app`, signed to run locally, to copy into Applications.
 - The menu bar only has the app menu (Hide, Quit). The shortcuts work without an Edit menu.
 
