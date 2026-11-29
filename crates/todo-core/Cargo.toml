@@ -1,0 +1,9 @@
+[package]
+name = "todo-core"
+description = "The todo file format and date rules, with no UI."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+chrono.workspace = true

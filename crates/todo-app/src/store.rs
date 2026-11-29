@@ -1,0 +1,142 @@
+//! The list as the app sees it: the file's lines, today's date, the screens
+//! worked out from them, and undo.
+
+use std::io;
+use std::path::PathBuf;
+use std::time::Instant;
+
+use todo_core::{Change, Document, NaiveDate, NotFound, Screens, Todo, screens};
+
+use crate::watch::Loaded;
+
+pub struct Store {
+    path: PathBuf,
+    doc: Document,
+    pub todos: Vec<Todo>,
+    pub screens: Screens,
+    pub today: NaiveDate,
+    /// False until the first read finishes.
+    pub loaded: bool,
+    /// Shown instead of the list, e.g. when the file can't be read.
+    pub problem: Option<String>,
+    /// A short message at the bottom of the window, and when it appeared.
+    pub message: Option<(String, Instant)>,
+    undo: Vec<Change>,
+    redo: Vec<Change>,
+}
+
+impl Store {
+    pub fn new(path: PathBuf, today: NaiveDate) -> Self {
+        Store {
+            path,
+            doc: Document::default(),
+            todos: Vec::new(),
+            screens: Screens::default(),
+            today,
+            loaded: false,
+            problem: None,
+            message: None,
+            undo: Vec::new(),
+            redo: Vec::new(),
+        }
+    }
+
+    /// Takes in a fresh read of the file.
+    pub fn loaded(&mut self, loaded: Loaded) {
+        self.loaded = true;
+        match loaded {
+            Loaded::Text(text) => {
+                self.problem = None;
+                // Skip reloads that are only our own writes.
+                if text != self.doc.text() {
+                    self.set_doc(Document::parse(&text));
+                }
+            }
+            Loaded::Missing => {
+                self.problem = None;
+                self.set_doc(Document::default());
+            }
+            Loaded::Failed(error) => self.problem = Some(format!("Can't read todos.md: {error}")),
+        }
+    }
+
+    pub fn set_today(&mut self, today: NaiveDate) {
+        if today != self.today {
+            self.today = today;
+            self.screens = screens(&self.todos, today);
+        }
+    }
+
+    /// Makes a change the person asked for.
+    pub fn change(&mut self, change: Change) {
+        if let Some(undo) = self.write(&change, "That todo changed, try again") {
+            self.undo.push(undo);
+            self.redo.clear();
+        }
+    }
+
+    pub fn undo(&mut self) {
+        if let Some(change) = self.undo.pop()
+            && let Some(redo) = self.write(&change, "Can't undo: that todo has changed since")
+        {
+            self.redo.push(redo);
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if let Some(change) = self.redo.pop()
+            && let Some(undo) = self.write(&change, "Can't redo: that todo has changed since")
+        {
+            self.undo.push(undo);
+        }
+    }
+
+    pub fn say(&mut self, message: impl Into<String>) {
+        self.message = Some((message.into(), Instant::now()));
+    }
+
+    /// Re-reads the file, applies the change and saves. Returns the change that
+    /// undoes it, or `None` (with a message) if it couldn't be done.
+    fn write(&mut self, change: &Change, not_found: &str) -> Option<Change> {
+        let current = match std::fs::read_to_string(&self.path) {
+            Ok(text) => text,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+            Err(e) => {
+                self.say(format!("Couldn't read todos.md: {e}"));
+                return None;
+            }
+        };
+        let mut doc = Document::parse(&current);
+        match doc.apply(change) {
+            Ok(undo) => match save(&self.path, &doc.text()) {
+                Ok(()) => {
+                    self.set_doc(doc);
+                    Some(undo)
+                }
+                Err(e) => {
+                    self.say(format!("Couldn't save todos.md: {e}"));
+                    None
+                }
+            },
+            Err(NotFound) => {
+                self.set_doc(Document::parse(&current));
+                self.say(not_found);
+                None
+            }
+        }
+    }
+
+    fn set_doc(&mut self, doc: Document) {
+        self.todos = doc.todos();
+        self.screens = screens(&self.todos, self.today);
+        self.doc = doc;
+    }
+}
+
+/// Writes a hidden temporary file next to the list, then renames it over the
+/// list, so nobody ever reads a half-written file.
+fn save(path: &std::path::Path, text: &str) -> io::Result<()> {
+    let temp = path.with_file_name(".todos.md.tmp");
+    std::fs::write(&temp, text)?;
+    std::fs::rename(&temp, path)
+}

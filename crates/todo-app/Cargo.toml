@@ -1,0 +1,16 @@
+[package]
+name = "todo-app"
+description = "The Todo app: screens, the store, undo and file watching."
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "todo"
+path = "src/main.rs"
+
+[dependencies]
+todo-core = { path = "../todo-core" }
+chrono = { workspace = true, features = ["clock"] }
+eframe = "0.37"
+notify = "9"
