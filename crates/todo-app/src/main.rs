@@ -5,6 +5,7 @@
 
 mod app;
 mod folder;
+mod settings;
 mod store;
 mod theme;
 mod watch;

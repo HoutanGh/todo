@@ -1,15 +1,156 @@
-//! The app's look: a warm papyrus palette for light and dark mode, Source
-//! Serif for text, and the accent color chosen in System Settings.
+//! The app's look: color themes (Papyrus, Plain, Slate) for light and dark
+//! mode, accent tones, and Source Serif for text.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontFamily, FontId, FontInsert, FontPriority,
     InsertFontFamily, Margin, Shadow, Stroke, TextStyle, Theme, vec2,
 };
 
+/// The app's color themes, each with a light and a dark version.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ThemeName {
+    #[default]
+    Papyrus,
+    Plain,
+    Slate,
+}
+
+impl ThemeName {
+    pub const ALL: [ThemeName; 3] = [ThemeName::Papyrus, ThemeName::Plain, ThemeName::Slate];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            ThemeName::Papyrus => "Papyrus",
+            ThemeName::Plain => "Plain",
+            ThemeName::Slate => "Slate",
+        }
+    }
+
+    /// How it's written in the settings file.
+    pub fn key(self) -> &'static str {
+        match self {
+            ThemeName::Papyrus => "papyrus",
+            ThemeName::Plain => "plain",
+            ThemeName::Slate => "slate",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key)
+    }
+}
+
+/// The accent color: ticked circles, the add field, buttons, the time now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Tone {
+    #[default]
+    Sepia,
+    Terracotta,
+    Olive,
+    Ink,
+    /// The accent color chosen in System Settings.
+    System,
+}
+
+impl Tone {
+    pub const ALL: [Tone; 5] = [
+        Tone::Sepia,
+        Tone::Terracotta,
+        Tone::Olive,
+        Tone::Ink,
+        Tone::System,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Tone::Sepia => "Sepia",
+            Tone::Terracotta => "Terracotta",
+            Tone::Olive => "Olive",
+            Tone::Ink => "Ink",
+            Tone::System => "System",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Tone::Sepia => "sepia",
+            Tone::Terracotta => "terracotta",
+            Tone::Olive => "olive",
+            Tone::Ink => "ink",
+            Tone::System => "system",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|t| t.key() == key)
+    }
+
+    /// The color, and the color for text and ticks drawn on it. In light
+    /// mode tones are dark, with white on them; in dark mode they're light,
+    /// with the background color on them. Each meets 4.5:1 against every
+    /// theme's background and against what's drawn on it.
+    fn colors(self, dark: bool, system: Accent, background: Color32) -> (Color32, Color32) {
+        let (light, dark_value) = match self {
+            Tone::Sepia => (0x8A5A2B, 0xD9AE7E),
+            Tone::Terracotta => (0xA3442A, 0xEE9A78),
+            Tone::Olive => (0x5A6B26, 0xB5C47A),
+            Tone::Ink => (0x2E4A7A, 0xA7BDE6),
+            Tone::System => return (system.color(dark), Color32::WHITE),
+        };
+        if dark {
+            (hex(dark_value), background)
+        } else {
+            (hex(light), Color32::WHITE)
+        }
+    }
+}
+
+/// Light or dark, or following the Mac.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    #[default]
+    Automatic,
+    Light,
+    Dark,
+}
+
+impl Appearance {
+    pub const ALL: [Appearance; 3] = [Appearance::Automatic, Appearance::Light, Appearance::Dark];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Appearance::Automatic => "Automatic",
+            Appearance::Light => "Light",
+            Appearance::Dark => "Dark",
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Appearance::Automatic => "automatic",
+            Appearance::Light => "light",
+            Appearance::Dark => "dark",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|a| a.key() == key)
+    }
+}
+
+/// The appearance, theme and tone picked in Settings.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Look {
+    pub appearance: Appearance,
+    pub theme: ThemeName,
+    pub tone: Tone,
+}
+
 /// Colors for one appearance (light or dark).
 ///
-/// Text colors meet 4.5:1 contrast on their backgrounds: secondary text is
-/// #6B5D45 on papyrus #F2E8D0 (5.3:1) and #A89B82 on #221E17 (6.1:1).
+/// Text colors meet 4.5:1 contrast on their backgrounds in every theme, and
+/// circle outlines 3:1. For example, secondary text is #6B5D45 on papyrus
+/// #F2E8D0 (5.3:1) and #A89B82 on #221E17 (6.1:1).
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     /// The list's background.
@@ -29,56 +170,88 @@ pub struct Palette {
     /// The selected screen in the sidebar, and the selected row.
     pub selected: Color32,
     pub accent: Color32,
+    /// Text and ticks drawn on the accent color.
+    pub on_accent: Color32,
     /// Late deadlines.
     pub danger: Color32,
     pub shadow: Color32,
 }
 
 impl Palette {
-    pub fn new(dark: bool, accent: Accent) -> Self {
-        let accent_color = accent.color(dark);
-        if dark {
-            Palette {
-                content: hex(0x221E17),
-                sidebar: hex(0x2A251D),
-                elevated: hex(0x312B22),
-                text: hex(0xF0E6D0),
-                secondary: hex(0xA89B82),
-                tertiary: hex(0x7A6E5A),
-                separator: hex(0x3A3328),
-                circle: hex(0x7F7360),
-                hover: Color32::from_white_alpha(12),
-                selected: Color32::from_white_alpha(22),
-                accent: accent_color,
-                danger: hex(0xFF6961),
-                shadow: Color32::from_black_alpha(110),
-            }
-        } else {
-            Palette {
-                content: hex(0xF2E8D0),
-                sidebar: hex(0xE9DDC0),
-                elevated: hex(0xF7EFDB),
-                text: hex(0x2B2418),
-                secondary: hex(0x6B5D45),
-                tertiary: hex(0x8A7B60),
-                separator: hex(0xDDD0B0),
-                circle: hex(0x8F7F62),
-                hover: Color32::from_black_alpha(9),
-                selected: Color32::from_black_alpha(17),
-                accent: accent_color,
-                danger: hex(0xB3261E),
-                shadow: Color32::from_black_alpha(40),
-            }
+    pub fn new(dark: bool, look: Look, system: Accent) -> Self {
+        // content, sidebar, elevated, text, secondary, tertiary, separator, circle
+        let base: [u32; 8] = match (look.theme, dark) {
+            (ThemeName::Papyrus, false) => [
+                0xF2E8D0, 0xE9DDC0, 0xF7EFDB, 0x2B2418, 0x6B5D45, 0x8A7B60, 0xDDD0B0, 0x8F7F62,
+            ],
+            (ThemeName::Papyrus, true) => [
+                0x221E17, 0x2A251D, 0x312B22, 0xF0E6D0, 0xA89B82, 0x7A6E5A, 0x3A3328, 0x7F7360,
+            ],
+            (ThemeName::Plain, false) => [
+                0xFFFFFF, 0xF5F5F7, 0xFFFFFF, 0x1D1D1F, 0x6E6E73, 0x8E8E93, 0xE8E8ED, 0x8E8E93,
+            ],
+            (ThemeName::Plain, true) => [
+                0x1C1C1E, 0x242426, 0x2C2C2E, 0xF5F5F7, 0x98989D, 0x6E6E73, 0x333336, 0x6E6E73,
+            ],
+            (ThemeName::Slate, false) => [
+                0xEEF1F4, 0xE2E7ED, 0xF6F8FA, 0x1E2731, 0x56636F, 0x7F8B97, 0xD9DFE6, 0x7F8B97,
+            ],
+            (ThemeName::Slate, true) => [
+                0x1A2028, 0x212831, 0x28303A, 0xE6EBF0, 0x9AA6B2, 0x6F7B88, 0x313A45, 0x6F7B88,
+            ],
+        };
+        let [
+            content,
+            sidebar,
+            elevated,
+            text,
+            secondary,
+            tertiary,
+            separator,
+            circle,
+        ] = base.map(hex);
+        let (accent, on_accent) = look.tone.colors(dark, system, content);
+        Palette {
+            content,
+            sidebar,
+            elevated,
+            text,
+            secondary,
+            tertiary,
+            separator,
+            circle,
+            hover: if dark {
+                Color32::from_white_alpha(12)
+            } else {
+                Color32::from_black_alpha(9)
+            },
+            selected: if dark {
+                Color32::from_white_alpha(22)
+            } else {
+                Color32::from_black_alpha(17)
+            },
+            accent,
+            on_accent,
+            danger: match (look.theme, dark) {
+                (_, true) => hex(0xFF6961),
+                (ThemeName::Papyrus, false) => hex(0xB3261E),
+                (_, false) => hex(0xD70015),
+            },
+            shadow: if dark {
+                Color32::from_black_alpha(110)
+            } else {
+                Color32::from_black_alpha(40)
+            },
         }
     }
 
     /// The palette for the appearance being shown.
     pub fn of(ui: &egui::Ui) -> Self {
-        let accent = ui
+        let (look, system) = ui
             .ctx()
-            .data(|d| d.get_temp(egui::Id::NULL))
+            .data(|d| d.get_temp::<(Look, Accent)>(egui::Id::NULL))
             .unwrap_or_default();
-        Palette::new(ui.visuals().dark_mode, accent)
+        Palette::new(ui.visuals().dark_mode, look, system)
     }
 }
 
@@ -114,7 +287,7 @@ impl Accent {
     }
 
     /// Apple's system colors for each accent, light and dark.
-    fn color(self, dark: bool) -> Color32 {
+    pub fn color(self, dark: bool) -> Color32 {
         let (light, dark_value) = match self {
             Accent::Blue => (0x007AFF, 0x0A84FF),
             Accent::Purple => (0xAF52DE, 0xBF5AF2),
@@ -179,7 +352,7 @@ fn hex(rgb: u32) -> Color32 {
 const SOURCE_SERIF: &[u8] = include_bytes!("../assets/SourceSerif4-Regular.ttf");
 
 /// Sets up fonts and both appearances.
-pub fn install(ctx: &egui::Context) {
+pub fn install(ctx: &egui::Context, look: Look) {
     // The system font first, so it's there for any character Source Serif
     // lacks; Source Serif then goes in front of it.
     match std::fs::read("/System/Library/Fonts/SFNS.ttf") {
@@ -202,17 +375,33 @@ pub fn install(ctx: &egui::Context) {
         }],
     ));
 
-    // For checking both appearances without changing the system setting.
-    match std::env::var("TODO_APPEARANCE").as_deref() {
-        Ok("light") => ctx.set_theme(Theme::Light),
-        Ok("dark") => ctx.set_theme(Theme::Dark),
-        _ => {}
-    }
+    set_look(ctx, look);
+}
 
-    let accent = Accent::from_system();
-    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, accent));
+/// The accent color set in System Settings, as read at launch.
+pub fn system_accent(ctx: &egui::Context) -> Accent {
+    ctx.data(|d| d.get_temp::<(Look, Accent)>(egui::Id::NULL))
+        .map(|(_, system)| system)
+        .unwrap_or_else(Accent::from_system)
+}
+
+/// Uses an appearance, and a theme and tone in both appearances.
+pub fn set_look(ctx: &egui::Context, look: Look) {
+    // `TODO_APPEARANCE` overrides the setting, for checking both.
+    let appearance = match std::env::var("TODO_APPEARANCE").as_deref() {
+        Ok("light") => Appearance::Light,
+        Ok("dark") => Appearance::Dark,
+        _ => look.appearance,
+    };
+    ctx.set_theme(match appearance {
+        Appearance::Automatic => egui::ThemePreference::System,
+        Appearance::Light => egui::ThemePreference::Light,
+        Appearance::Dark => egui::ThemePreference::Dark,
+    });
+    let system = system_accent(ctx);
+    ctx.data_mut(|d| d.insert_temp(egui::Id::NULL, (look, system)));
     for theme in [Theme::Light, Theme::Dark] {
-        let palette = Palette::new(theme == Theme::Dark, accent);
+        let palette = Palette::new(theme == Theme::Dark, look, system);
         ctx.style_mut_of(theme, |style| apply(style, &palette));
     }
 }
@@ -260,11 +449,9 @@ fn apply(style: &mut egui::Style, p: &Palette) {
     v.hyperlink_color = p.accent;
     v.warn_fg_color = p.danger;
     v.error_fg_color = p.danger;
-    v.selection.bg_fill = p.accent.gamma_multiply(if p.content.r() > 128 {
-        0.2
-    } else {
-        0.35
-    });
+    v.selection.bg_fill = p
+        .accent
+        .gamma_multiply(if p.content.r() > 128 { 0.2 } else { 0.35 });
     v.selection.stroke = Stroke::new(1.0, p.text);
     v.text_cursor.stroke = Stroke::new(1.5, p.accent);
 

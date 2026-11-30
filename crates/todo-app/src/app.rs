@@ -5,7 +5,7 @@ use std::time::Duration;
 use chrono::{Datelike, Local, Months, Timelike};
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Modifiers, Rect, RichText, Sense, Stroke, TextEdit,
-    TextStyle, TextWrapMode, Vec2, pos2, vec2,
+    TextStyle, TextWrapMode, UiBuilder, Vec2, pos2, vec2,
 };
 use todo_core::{
     Change, Choice, Document, NaiveDate, Place, Screen, SectionKind, Slot, Todo, When, clock,
@@ -13,8 +13,9 @@ use todo_core::{
 };
 
 use crate::folder;
+use crate::settings::Settings;
 use crate::store::Store;
-use crate::theme::{self, Palette};
+use crate::theme::{self, Appearance, Look, Palette, ThemeName, Tone};
 use crate::watch::{self, FileWatch};
 
 /// How long a message stays at the bottom of the window.
@@ -44,6 +45,10 @@ pub struct TodoApp {
     /// Show times as 9:00 AM rather than 9:00, as the Mac is set.
     twelve_hour: bool,
     was_focused: bool,
+    /// Theme, tone and the sidebar, saved between launches.
+    settings: Settings,
+    /// The Settings box is open.
+    settings_open: bool,
 }
 
 /// A row being edited in place.
@@ -110,7 +115,8 @@ enum Action {
 
 impl TodoApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        theme::install(&cc.egui_ctx);
+        let settings = Settings::load();
+        theme::install(&cc.egui_ctx, settings.look);
         let now = Local::now().naive_local();
         let (store, watch, setup_problem) = match folder::prepare() {
             Ok(dir) => {
@@ -137,6 +143,8 @@ impl TodoApp {
             spots: Vec::new(),
             twelve_hour: theme::uses_12_hour(),
             was_focused: true,
+            settings,
+            settings_open: false,
         }
     }
 
@@ -318,13 +326,25 @@ impl TodoApp {
 
     /// Keyboard shortcuts.
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.picking.is_some() || self.timing.is_some() {
+        if self.picking.is_some() || self.timing.is_some() || self.settings_open {
             return;
         }
         let cmd_shift = Modifiers {
             shift: true,
             ..Modifiers::COMMAND
         };
+        // ⌃⌘S shows or hides the sidebar, as in Apple's apps; ⌘, opens Settings.
+        let ctrl_cmd = Modifiers {
+            ctrl: true,
+            ..Modifiers::COMMAND
+        };
+        if ctx.input_mut(|i| i.consume_key(ctrl_cmd, Key::S)) {
+            self.toggle_sidebar();
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::Comma)) {
+            self.settings_open = true;
+            return;
+        }
         if ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND, Key::N)) {
             self.switch_to(Screen::Today);
             self.editing = None;
@@ -391,7 +411,21 @@ impl TodoApp {
         }
     }
 
+    fn toggle_sidebar(&mut self) {
+        self.settings.sidebar = !self.settings.sidebar;
+        self.settings.save();
+    }
+
+    fn set_look(&mut self, ctx: &egui::Context, look: Look) {
+        if self.settings.look != look {
+            self.settings.look = look;
+            theme::set_look(ctx, look);
+            self.settings.save();
+        }
+    }
+
     fn sidebar(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let mut shown = self.settings.sidebar;
         egui::Panel::left("sidebar")
             .resizable(false)
             .exact_size(SIDEBAR_WIDTH)
@@ -406,7 +440,7 @@ impl TodoApp {
                         bottom: 12,
                     }),
             )
-            .show(ui, |ui| {
+            .show_collapsible(ui, &mut shown, |ui| {
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for screen in Screen::ALL {
                     let count = match screen {
@@ -417,7 +451,39 @@ impl TodoApp {
                         self.switch_to(screen);
                     }
                 }
+                ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                    if sidebar_item(ui, p, "Settings", 0, self.settings_open).clicked() {
+                        self.settings_open = true;
+                    }
+                });
             });
+    }
+
+    /// The button beside the window buttons that shows or hides the sidebar.
+    fn sidebar_button(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let window = ui.ctx().content_rect();
+        let rect = Rect::from_center_size(window.min + vec2(94.0, 16.0), vec2(28.0, 24.0));
+        let response = ui
+            .interact(rect, ui.scope_id().with("sidebar-button"), Sense::click())
+            .on_hover_text(if self.settings.sidebar {
+                "Hide Sidebar (⌃⌘S)"
+            } else {
+                "Show Sidebar (⌃⌘S)"
+            });
+        if response.hovered() {
+            ui.painter().rect_filled(rect, 6.0, p.hover);
+        }
+        // A window outline with the sidebar's edge in it.
+        let icon = Rect::from_center_size(rect.center(), vec2(17.0, 13.0));
+        let stroke = Stroke::new(1.3, p.secondary);
+        ui.painter()
+            .rect_stroke(icon, 3.0, stroke, egui::StrokeKind::Inside);
+        let edge = icon.left() + 6.0;
+        ui.painter()
+            .vline(edge, (icon.top() + 1.0)..=(icon.bottom() - 1.0), stroke);
+        if response.clicked() {
+            self.toggle_sidebar();
+        }
     }
 
     /// A short message, floating at the bottom of the list.
@@ -432,8 +498,13 @@ impl TodoApp {
         }
         let text = text.clone();
         ctx.request_repaint_after(MESSAGE_TIME - age);
+        let sidebar_shift = if self.settings.sidebar {
+            SIDEBAR_WIDTH / 2.0
+        } else {
+            0.0
+        };
         egui::Area::new(egui::Id::unique("message"))
-            .anchor(Align2::CENTER_BOTTOM, vec2(SIDEBAR_WIDTH / 2.0, -20.0))
+            .anchor(Align2::CENTER_BOTTOM, vec2(sidebar_shift, -20.0))
             .order(egui::Order::Foreground)
             .interactable(false)
             .show(ctx, |ui| {
@@ -453,8 +524,8 @@ impl TodoApp {
         let frame = egui::Frame::new()
             .fill(p.content)
             .inner_margin(egui::Margin {
-                left: 36,
-                right: 24,
+                left: 32,
+                right: 28,
                 top: 34,
                 bottom: 0,
             });
@@ -469,9 +540,30 @@ impl TodoApp {
             }
 
             ui.allocate_ui(vec2(width, 0.0), |ui| {
-                self.header(ui, p);
-                if self.screen == Screen::Today {
-                    // In line with the rows, right of the time column.
+                let on_today = self.screen == Screen::Today;
+                // On Today the add field sits on the right of the title, when
+                // there's room; otherwise under it, in line with the rows.
+                let beside = on_today && width >= WIDE_HEADER;
+                let title = self.header(ui, p, if beside { 10.0 } else { 14.0 });
+                if beside {
+                    // It takes the room right of the title and date, so it
+                    // grows and shrinks as the sidebar hides and shows.
+                    let add_width = (width - title.width() - 48.0).clamp(240.0, ADD_WIDTH);
+                    let height = ROW_HEIGHT + 4.0;
+                    let rect = Rect::from_min_size(
+                        pos2(
+                            title.left() + width - add_width,
+                            title.center().y - height / 2.0,
+                        ),
+                        vec2(add_width, height),
+                    );
+                    let mut child = ui.new_child(
+                        UiBuilder::new()
+                            .max_rect(rect)
+                            .layout(egui::Layout::top_down(egui::Align::Min)),
+                    );
+                    self.add_row(&mut child, p);
+                } else if on_today {
                     indented(ui, GUTTER, |ui| self.add_row(ui, p));
                 }
             });
@@ -497,23 +589,31 @@ impl TodoApp {
         });
     }
 
-    fn header(&self, ui: &mut egui::Ui, p: &Palette) {
+    /// The screen's title, and today's date under "Today". Returns the area
+    /// they take up.
+    fn header(&self, ui: &mut egui::Ui, p: &Palette, space_after: f32) -> Rect {
         let today = self.store.today;
-        ui.label(
-            RichText::new(self.screen.name())
-                .size(26.0)
-                .variation("wght", 700.0)
-                .color(p.text),
-        );
+        let mut rect = ui
+            .label(
+                RichText::new(self.screen.name())
+                    .size(26.0)
+                    .variation("wght", 700.0)
+                    .color(p.text),
+            )
+            .rect;
         if self.screen == Screen::Today {
             ui.add_space(1.0);
-            ui.label(
-                RichText::new(today.format("%A %-d %B").to_string())
-                    .size(13.0)
-                    .color(p.secondary),
+            rect = rect.union(
+                ui.label(
+                    RichText::new(today.format("%A %-d %B").to_string())
+                        .size(13.0)
+                        .color(p.secondary),
+                )
+                .rect,
             );
         }
-        ui.add_space(14.0);
+        ui.add_space(space_after);
+        rect
     }
 
     /// The add field: looks like a row, with a + where the circle goes.
@@ -631,6 +731,85 @@ impl TodoApp {
             Stroke::new(1.0, line),
         );
         ui.add_space(6.0);
+    }
+
+    /// Settings: the theme and the accent tone. Changes show straight away.
+    fn settings_box(&mut self, ctx: &egui::Context, p: &Palette) {
+        if !self.settings_open {
+            return;
+        }
+        let dark = ctx.global_style().visuals.dark_mode;
+        let system = theme::system_accent(ctx);
+        let mut look = self.settings.look;
+        let mut done = false;
+        let frame = egui::Frame::new()
+            .fill(p.elevated)
+            .stroke(Stroke::new(1.0, p.separator))
+            .corner_radius(12)
+            .inner_margin(egui::Margin::same(18))
+            .shadow(ctx.global_style().visuals.window_shadow);
+        let modal = egui::Modal::new(egui::Id::unique("settings-box"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(SETTINGS_WIDTH);
+                ui.label(
+                    RichText::new("Settings")
+                        .size(15.0)
+                        .variation("wght", 600.0)
+                        .color(p.text),
+                );
+                ui.add_space(14.0);
+                settings_label(ui, p, "Appearance");
+                if let Some(appearance) = segmented(
+                    ui,
+                    p,
+                    &Appearance::ALL.map(Appearance::name),
+                    Appearance::ALL
+                        .iter()
+                        .position(|a| *a == look.appearance)
+                        .unwrap_or(0),
+                ) {
+                    look.appearance = Appearance::ALL[appearance];
+                }
+                ui.add_space(16.0);
+                settings_label(ui, p, "Theme");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    for name in ThemeName::ALL {
+                        let option = Look {
+                            theme: name,
+                            ..look
+                        };
+                        let colors = Palette::new(dark, option, system);
+                        if theme_swatch(ui, p, &colors, name.name(), look.theme == name).clicked() {
+                            look = option;
+                        }
+                    }
+                });
+                ui.add_space(16.0);
+                settings_label(ui, p, "Tone");
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    for tone in Tone::ALL {
+                        let color = Palette::new(dark, Look { tone, ..look }, system).accent;
+                        if tone_swatch(ui, p, color, tone.name(), look.tone == tone).clicked() {
+                            look.tone = tone;
+                        }
+                    }
+                });
+                ui.add_space(18.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let button =
+                        egui::Button::new(RichText::new("Done").size(13.0).color(p.on_accent))
+                            .fill(p.accent)
+                            .corner_radius(6);
+                    done = ui.add(button).clicked();
+                });
+            });
+        self.set_look(ctx, look);
+        if done || modal.should_close() {
+            self.settings_open = false;
+        }
     }
 
     fn sections(&mut self, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
@@ -953,10 +1132,9 @@ impl TodoApp {
                 ui.label(RichText::new(hint).size(11.5).color(color));
                 ui.add_space(10.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let set =
-                        egui::Button::new(RichText::new("Set").size(13.0).color(Color32::WHITE))
-                            .fill(p.accent)
-                            .corner_radius(6);
+                    let set = egui::Button::new(RichText::new("Set").size(13.0).color(p.on_accent))
+                        .fill(p.accent)
+                        .corner_radius(6);
                     save |= ui.add(set).clicked();
                     if ui
                         .add(egui::Button::new(RichText::new("Cancel").size(13.0)).frame(false))
@@ -1187,7 +1365,9 @@ impl eframe::App for TodoApp {
         self.message(&ctx, &p);
         self.date_picker(&ctx, &p);
         self.time_box(&ctx, &p);
+        self.settings_box(&ctx, &p);
         self.title_bar_area(ui);
+        self.sidebar_button(ui, &p);
     }
 }
 
@@ -1199,11 +1379,16 @@ const ROW_HEIGHT: f32 = 34.0;
 const SIDEBAR_WIDTH: f32 = 196.0;
 /// Today's time column: times and section names right-aligned in it, with a
 /// block's line near its right edge.
-const GUTTER: f32 = 84.0;
+const GUTTER: f32 = 76.0;
 /// Menus are this wide.
 const MENU_WIDTH: f32 = 180.0;
 /// The list doesn't get wider than this, so lines stay easy to read.
-const MAX_CONTENT_WIDTH: f32 = 680.0;
+const MAX_CONTENT_WIDTH: f32 = 960.0;
+/// From this width, Today's add field sits beside the title.
+const WIDE_HEADER: f32 = 560.0;
+/// The add field's widest, beside the title.
+const ADD_WIDTH: f32 = 600.0;
+const SETTINGS_WIDTH: f32 = 340.0;
 
 struct RowState {
     selected: bool,
@@ -1464,7 +1649,7 @@ fn todo_row(
             circle_center + vec2(-1.0, 2.6),
             circle_center + vec2(3.6, -2.4),
         ];
-        ui.painter().line(tick, Stroke::new(1.6, Color32::WHITE));
+        ui.painter().line(tick, Stroke::new(1.6, p.on_accent));
     } else {
         let stroke = if circle.hovered() {
             Stroke::new(1.5, p.accent)
@@ -1617,7 +1802,7 @@ fn edit_row(ui: &mut egui::Ui, p: &Palette, editing: &mut Editing, actions: &mut
                 );
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let save_button =
-                        egui::Button::new(RichText::new("Save").size(13.0).color(Color32::WHITE))
+                        egui::Button::new(RichText::new("Save").size(13.0).color(p.on_accent))
                             .fill(p.accent)
                             .corner_radius(6);
                     save |= ui.add(save_button).clicked();
@@ -1726,6 +1911,140 @@ fn menu_item(ui: &mut egui::Ui, text: &str, checked: bool) -> egui::Response {
         pos2(rect.left() + 24.0, rect.center().y - galley.size().y / 2.0),
         galley,
         p.text,
+    );
+    response
+}
+
+/// A small grey heading in the Settings box.
+fn settings_label(ui: &mut egui::Ui, p: &Palette, text: &str) {
+    ui.label(
+        RichText::new(text)
+            .size(12.0)
+            .variation("wght", 600.0)
+            .color(p.secondary),
+    );
+    ui.add_space(6.0);
+}
+
+/// A row of choices side by side, like a Mac segmented control. Returns the
+/// one clicked, if any.
+fn segmented(ui: &mut egui::Ui, p: &Palette, names: &[&str], chosen: usize) -> Option<usize> {
+    let (rect, _) = ui.allocate_exact_size(vec2(SETTINGS_WIDTH, 28.0), Sense::hover());
+    ui.painter().rect_filled(rect, 7.0, p.hover);
+    let width = rect.width() / names.len() as f32;
+    let mut clicked = None;
+    for (i, name) in names.iter().enumerate() {
+        let part = Rect::from_min_size(
+            pos2(rect.left() + width * i as f32, rect.top()),
+            vec2(width, rect.height()),
+        );
+        let response = ui.interact(part, ui.scope_id().with(("segment", i)), Sense::click());
+        if i == chosen {
+            ui.painter().rect_filled(part.shrink(2.0), 5.0, p.elevated);
+            ui.painter().rect_stroke(
+                part.shrink(2.0),
+                5.0,
+                Stroke::new(1.0, p.separator),
+                egui::StrokeKind::Inside,
+            );
+        } else if response.hovered() {
+            ui.painter().rect_filled(part.shrink(2.0), 5.0, p.hover);
+        }
+        ui.painter().text(
+            part.center(),
+            Align2::CENTER_CENTER,
+            *name,
+            FontId::proportional(12.5),
+            if i == chosen { p.text } else { p.secondary },
+        );
+        if response.clicked() {
+            clicked = Some(i);
+        }
+    }
+    clicked
+}
+
+/// A small picture of a theme: its sidebar, a page with two lines of text
+/// and a ticked circle, and its name under it.
+fn theme_swatch(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    colors: &Palette,
+    name: &str,
+    selected: bool,
+) -> egui::Response {
+    let width = (SETTINGS_WIDTH - 24.0) / 3.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 86.0), Sense::click());
+    let picture = Rect::from_min_size(rect.min, vec2(width, 62.0));
+    let painter = ui.painter();
+    painter.rect_filled(picture, 8.0, colors.content);
+    let side = Rect::from_min_size(picture.min, vec2(26.0, picture.height()));
+    painter.rect_filled(
+        side,
+        egui::CornerRadius {
+            nw: 8,
+            sw: 8,
+            ne: 0,
+            se: 0,
+        },
+        colors.sidebar,
+    );
+    for (i, (length, color)) in [(0.55, colors.text), (0.4, colors.secondary)]
+        .into_iter()
+        .enumerate()
+    {
+        let y = picture.top() + 20.0 + i as f32 * 14.0;
+        let x = side.right() + 22.0;
+        painter.circle_filled(pos2(side.right() + 12.0, y), 3.5, colors.accent);
+        painter.hline(
+            x..=x + (picture.right() - x - 8.0) * length / 0.55,
+            y,
+            Stroke::new(2.5, color),
+        );
+    }
+    let ring = if selected {
+        Stroke::new(2.0, p.accent)
+    } else if response.hovered() {
+        Stroke::new(1.0, p.circle)
+    } else {
+        Stroke::new(1.0, p.separator)
+    };
+    painter.rect_stroke(picture, 8.0, ring, egui::StrokeKind::Outside);
+    painter.text(
+        pos2(rect.center().x, picture.bottom() + 14.0),
+        Align2::CENTER_CENTER,
+        name,
+        FontId::proportional(12.5),
+        if selected { p.text } else { p.secondary },
+    );
+    response
+}
+
+/// A circle of a tone's color with its name under it.
+fn tone_swatch(
+    ui: &mut egui::Ui,
+    p: &Palette,
+    color: Color32,
+    name: &str,
+    selected: bool,
+) -> egui::Response {
+    let width = (SETTINGS_WIDTH - 24.0) / 5.0;
+    let (rect, response) = ui.allocate_exact_size(vec2(width, 52.0), Sense::click());
+    let center = pos2(rect.center().x, rect.top() + 14.0);
+    if selected {
+        ui.painter()
+            .circle_stroke(center, 14.0, Stroke::new(2.0, p.text));
+    } else if response.hovered() {
+        ui.painter()
+            .circle_stroke(center, 14.0, Stroke::new(1.0, p.circle));
+    }
+    ui.painter().circle_filled(center, 10.5, color);
+    ui.painter().text(
+        pos2(rect.center().x, rect.top() + 40.0),
+        Align2::CENTER_CENTER,
+        name,
+        FontId::proportional(11.5),
+        if selected { p.text } else { p.secondary },
     );
     response
 }

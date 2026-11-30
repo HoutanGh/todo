@@ -42,12 +42,11 @@ A new day starts at midnight, local time. Weeks start on Monday.
 
 ### Screens
 
-A sidebar with Today, Upcoming, Someday and Done.
+A sidebar with Today, Upcoming, Someday and Done, and Settings at the bottom. The button beside the window buttons, or ⌃⌘S, hides and shows it.
 
 ```
-Today
+Today                        +  New todo         Today ⌄
 Tuesday 1 December
-               +  New todo                     Today ⌄
      Earlier   ○ Reply to Sam                  from Fri
         9:00 │ ○ Write the plan
              │ ○ Call the dentist
@@ -70,22 +69,28 @@ Tuesday 1 December
 
 - Quiet and minimal, like a page of paper. There's no title bar: the window buttons sit over a light sidebar, and the window moves by dragging its top edge.
 - Large bold screen titles, with today's full date under "Today". Small grey section titles. Rows separated by hairlines.
-- Warm papyrus colors: paper #F2E8D0 with dark brown text in light mode, deep brown #221E17 with cream text in dark mode.
+- Three themes, picked in Settings, each with a light and dark version:
+  - **Papyrus** (the default): paper #F2E8D0 with dark brown text in light mode, deep brown #221E17 with cream text in dark mode.
+  - **Plain:** white and grey, like Apple's own apps.
+  - **Slate:** cool blue-grey.
+- A tone for the accent, also in Settings: Sepia (the default), Terracotta, Olive, Ink, or System (the accent color chosen in System Settings). Tones are dark in light mode, with white on them, and light in dark mode, with the background color on them. Every theme and tone meets 4.5:1 contrast for text, and 3:1 for circles.
+- The list is up to 960 points wide. On Today the add field sits on the right of the title and date, when the window is wide enough, so the todos start higher up. It takes the room beside them (up to 600 points), so it grows when the sidebar is hidden.
 - Text in Source Serif 4, built into the app (SIL Open Font License, in `crates/todo-app/assets`), with the system font (SF Pro) for any character it lacks.
-- Follows light and dark mode, and the accent color chosen in System Settings. The accent only marks ticked-off circles, the add field and the Save button; everything else is brown and beige. Late deadlines are red.
+- Light or dark: Automatic (following the Mac), Light or Dark, picked in Settings. The tone only marks ticked-off circles, the add field, buttons and the time now; everything else is in the theme's quiet colors. Late deadlines are red.
 - Selected rows and screens get a soft darker highlight.
 - Times follow the Mac's 12- or 24-hour setting.
 
 ### In the app
 
-- **Add:** a field at the top of Today. Return adds to Today. A menu beside it picks another "when": Today, Tomorrow, This week, Next week, This month, Next month, By a date…, Someday. Starting with a time puts it in a block: "9:30 Call the dentist", "9-11 Reply to Sam", "2pm gym". The menu shows the time it read. A time needs a colon or am/pm, so "2 eggs" stays as typed; in a range like "9-11" plain numbers are fine. Without am or pm, 1 to 6 means the afternoon ("2-4" is 14:00–16:00), unless written with a leading zero.
+- **Add:** a field at the top of Today, beside the title. Return adds to Today. A menu beside it picks another "when": Today, Tomorrow, This week, Next week, This month, Next month, By a date…, Someday. Starting with a time puts it in a block: "9:30 Call the dentist", "9-11 Reply to Sam", "2pm gym". The menu shows the time it read. A time needs a colon or am/pm, so "2 eggs" stays as typed; in a range like "9-11" plain numbers are fine. Without am or pm, 1 to 6 means the afternoon ("2-4" is 14:00–16:00), unless written with a leading zero.
 - **Time:** right-click → Time lists today's blocks, Other Time… (type a time or block) and No Time.
 - **Order:** drag a todo up or down within its section, or into another block (which gives it that block's time) or Anytime (which takes its time away). ⌥⌘↑ and ⌥⌘↓ move the selected todo within its section.
 - **Tick off:** click the circle, or press Space on the selected row.
 - **Move:** right-click → Move to, with the same choices as the add menu.
 - **Edit:** double-click a row, or press Return, to change its text or note. Return saves (⌘Return from the note), Esc cancels.
 - **Delete:** ⌫, with Undo (⌘Z) and Redo (⇧⌘Z). Undo also covers adding, ticking off, moving, times, reordering and editing. It works in the empty add field too, right after adding.
-- **Keys:** ⌘N jumps to the add field. ⌘1 to ⌘4 switch screens. ↑ and ↓ select a row, Esc clears the selection.
+- **Keys:** ⌘N jumps to the add field. ⌘1 to ⌘4 switch screens. ↑ and ↓ select a row, Esc clears the selection. ⌃⌘S hides or shows the sidebar. ⌘, opens Settings.
+- **Settings:** the appearance (Automatic, Light, Dark), the theme and the tone, shown as a segmented control, small pictures and colors. Changes show straight away. They're saved in `~/Library/Application Support/Todo/settings.txt` (or `.todo-settings.txt` in the `TODO_DIR` folder), with whether the sidebar is showing; never in the list.
 
 ### With Claude or Codex
 
