@@ -2,12 +2,15 @@
 
 use std::time::Duration;
 
-use chrono::{Datelike, Local, Months};
+use chrono::{Datelike, Local, Months, Timelike};
 use eframe::egui::{
     self, Align2, Color32, FontId, Key, Modifiers, Rect, RichText, Sense, Stroke, TextEdit,
     TextStyle, TextWrapMode, Vec2, pos2, vec2,
 };
-use todo_core::{Choice, Document, NaiveDate, Screen, SectionKind, Todo, short_date};
+use todo_core::{
+    Change, Choice, Document, NaiveDate, Place, Screen, SectionKind, Slot, Todo, When, clock,
+    short_date, split_typed_slot, typed_slot,
+};
 
 use crate::folder;
 use crate::store::Store;
@@ -32,6 +35,14 @@ pub struct TodoApp {
     add_focused: bool,
     editing: Option<Editing>,
     picking: Option<Picking>,
+    /// The Set Time box.
+    timing: Option<Timing>,
+    /// The todo being dragged to a new place.
+    drag: Option<Drag>,
+    /// Where each row was drawn this frame, for dragging.
+    spots: Vec<Spot>,
+    /// Show times as 9:00 AM rather than 9:00, as the Mac is set.
+    twelve_hour: bool,
     was_focused: bool,
 }
 
@@ -55,6 +66,31 @@ enum PickFor {
     Move(Todo),
 }
 
+/// The Set Time box, for a time that isn't one of today's blocks.
+struct Timing {
+    todo: Todo,
+    text: String,
+    /// The text couldn't be read as a time.
+    error: bool,
+    focus: bool,
+}
+
+/// A todo being dragged, and where it came from.
+#[derive(Clone)]
+struct Drag {
+    todo: Todo,
+    kind: SectionKind,
+    position: usize,
+}
+
+/// A row as drawn this frame.
+struct Spot {
+    rect: Rect,
+    kind: SectionKind,
+    todo: Todo,
+    position: usize,
+}
+
 /// Something a click or key asked for, done after the screen is drawn.
 enum Action {
     Select(usize),
@@ -65,19 +101,24 @@ enum Action {
     SaveEdit,
     CancelEdit,
     Delete(Todo),
+    SetTime(Todo, Option<Slot>),
+    AskTime(Todo),
+    StartDrag(Drag),
+    /// A move worked out from a drag.
+    Change(Change),
 }
 
 impl TodoApp {
     pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
         theme::install(&cc.egui_ctx);
-        let today = Local::now().date_naive();
+        let now = Local::now().naive_local();
         let (store, watch, setup_problem) = match folder::prepare() {
             Ok(dir) => {
                 let file = dir.join(folder::LIST_FILE);
                 let watch = watch::start(dir, file.clone(), cc.egui_ctx.clone());
-                (Store::new(file, today), Some(watch), None)
+                (Store::new(file, now), Some(watch), None)
             }
-            Err(problem) => (Store::new(Default::default(), today), None, Some(problem)),
+            Err(problem) => (Store::new(Default::default(), now), None, Some(problem)),
         };
         TodoApp {
             store,
@@ -91,6 +132,10 @@ impl TodoApp {
             add_focused: false,
             editing: None,
             picking: None,
+            timing: None,
+            drag: None,
+            spots: Vec::new(),
+            twelve_hour: theme::uses_12_hour(),
             was_focused: true,
         }
     }
@@ -117,6 +162,60 @@ impl TodoApp {
     fn selected_todo(&self) -> Option<Todo> {
         self.selected
             .and_then(|i| self.visible().get(i).map(|t| (*t).clone()))
+    }
+
+    /// The todos just before and after a row, in the same section.
+    fn neighbours(&self, position: usize) -> (Option<Todo>, Option<Todo>) {
+        let mut start = 0;
+        for section in self.store.screens.get(self.screen) {
+            let end = start + section.rows.len();
+            if (start..end).contains(&position) {
+                let at = |i: usize| Some(self.store.todos[section.rows[i].todo].clone());
+                let i = position - start;
+                let before = if i > 0 { at(i - 1) } else { None };
+                let after = if i + 1 < section.rows.len() {
+                    at(i + 1)
+                } else {
+                    None
+                };
+                return (before, after);
+            }
+            start = end;
+        }
+        (None, None)
+    }
+
+    /// Moves the selected todo up or down within its section (⌥⌘↑ and ⌥⌘↓).
+    fn move_selected(&mut self, up: bool) {
+        let (Some(position), Some(todo)) = (self.selected, self.selected_todo()) else {
+            return;
+        };
+        let (before, after) = self.neighbours(position);
+        let (change, position) = if up {
+            (
+                before.map(|b| todo.place(Place::before(&b))),
+                position.wrapping_sub(1),
+            )
+        } else {
+            (after.map(|a| todo.place(Place::after(&a))), position + 1)
+        };
+        if let Some(change) = change {
+            self.store.change(change);
+            self.selected = Some(position);
+        }
+    }
+
+    /// Today's blocks of time, earliest first.
+    fn todays_blocks(&self) -> Vec<Slot> {
+        self.store
+            .screens
+            .today
+            .iter()
+            .filter_map(|s| match s.kind {
+                SectionKind::Block(slot) => Some(slot),
+                _ => None,
+            })
+            .collect()
     }
 
     fn act(&mut self, action: Action) {
@@ -157,6 +256,30 @@ impl TodoApp {
                 }
             }
             Action::CancelEdit => self.editing = None,
+            Action::SetTime(todo, at) => {
+                self.store.change(todo.set_time(at, today));
+                self.selected = None;
+            }
+            Action::AskTime(todo) => {
+                let text = todo
+                    .at
+                    .map(|slot| typing_form(slot, self.twelve_hour))
+                    .unwrap_or_default();
+                self.timing = Some(Timing {
+                    todo,
+                    text,
+                    error: false,
+                    focus: true,
+                });
+            }
+            Action::StartDrag(drag) => {
+                self.drag = Some(drag);
+                self.editing = None;
+            }
+            Action::Change(change) => {
+                self.store.change(change);
+                self.selected = None;
+            }
             Action::Delete(todo) => {
                 self.store.change(todo.delete());
                 self.store
@@ -172,19 +295,30 @@ impl TodoApp {
     }
 
     fn add(&mut self) {
-        let title = self.add_text.trim();
-        if title.is_empty() {
+        let text = self.add_text.trim();
+        if text.is_empty() {
             return;
         }
-        let when = self.add_choice.when(self.store.today);
-        self.store.change(Document::add(title, when));
+        let today = self.store.today;
+        let change = match split_typed_slot(text) {
+            // "9-11 Reply to Sam": a time means a day, today unless tomorrow was picked.
+            Some((slot, title)) => {
+                let day = match self.add_choice.when(today) {
+                    Some(When::Day(day)) => day,
+                    _ => today,
+                };
+                Document::add(&title, Some(When::Day(day)), Some(slot))
+            }
+            None => Document::add(text, self.add_choice.when(today), None),
+        };
+        self.store.change(change);
         self.add_text.clear();
         self.add_choice = Choice::Today;
     }
 
     /// Keyboard shortcuts.
     fn shortcuts(&mut self, ctx: &egui::Context) {
-        if self.picking.is_some() {
+        if self.picking.is_some() || self.timing.is_some() {
             return;
         }
         let cmd_shift = Modifiers {
@@ -221,6 +355,17 @@ impl TodoApp {
         let count = self.visible().len();
         if count == 0 {
             self.selected = None;
+            return;
+        }
+        // ⌥⌘↑ and ⌥⌘↓ move the selected todo; Done is in date order, so not there.
+        let move_keys = Modifiers {
+            alt: true,
+            ..Modifiers::COMMAND
+        };
+        let up = ctx.input_mut(|i| i.consume_key(move_keys, Key::ArrowUp));
+        let down = ctx.input_mut(|i| i.consume_key(move_keys, Key::ArrowDown));
+        if (up || down) && self.screen != Screen::Done {
+            self.move_selected(up);
             return;
         }
         let pressed = |key| ctx.input_mut(|i| i.consume_key(Modifiers::NONE, key));
@@ -326,7 +471,8 @@ impl TodoApp {
             ui.allocate_ui(vec2(width, 0.0), |ui| {
                 self.header(ui, p);
                 if self.screen == Screen::Today {
-                    self.add_row(ui, p);
+                    // In line with the rows, right of the time column.
+                    indented(ui, GUTTER, |ui| self.add_row(ui, p));
                 }
             });
 
@@ -342,6 +488,7 @@ impl TodoApp {
                 .show(ui, |ui| {
                     ui.set_max_width(width);
                     self.sections(ui, p, &mut actions);
+                    self.drag_and_drop(ui, p, &mut actions);
                     ui.add_space(32.0);
                 });
             for action in actions {
@@ -375,10 +522,15 @@ impl TodoApp {
             ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT + 4.0), Sense::hover());
         let center = pos2(rect.left() + CIRCLE_X, rect.center().y);
 
-        // The "when" menu on the right.
-        let label = match self.add_choice {
-            Choice::By(date) => format!("By {}", short_date(date, self.store.today)),
-            other => other.label().to_owned(),
+        // The "when" menu on the right. A time typed at the start shows here.
+        let typed = split_typed_slot(&self.add_text).map(|(slot, _)| slot);
+        let label = match (typed, self.add_choice) {
+            (Some(slot), Choice::Tomorrow) => {
+                format!("Tomorrow · {}", slot.label(self.twelve_hour))
+            }
+            (Some(slot), _) => format!("Today · {}", slot.label(self.twelve_hour)),
+            (None, Choice::By(date)) => format!("By {}", short_date(date, self.store.today)),
+            (None, other) => other.label().to_owned(),
         };
         let label_galley =
             egui::WidgetText::from(RichText::new(label).size(13.0).color(p.secondary)).into_galley(
@@ -482,6 +634,10 @@ impl TodoApp {
     }
 
     fn sections(&mut self, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
+        self.spots.clear();
+        let on_today = self.screen == Screen::Today;
+        // Today has a time column on the left.
+        let indent = if on_today { GUTTER } else { 0.0 };
         let sections = self.store.screens.get(self.screen);
         if sections.is_empty() {
             let empty = match self.screen {
@@ -491,45 +647,339 @@ impl TodoApp {
                 Screen::Done => "Nothing done yet.",
             };
             ui.add_space(14.0);
-            ui.label(RichText::new(empty).color(p.secondary));
+            indented(ui, indent, |ui| {
+                ui.label(RichText::new(empty).color(p.secondary));
+            });
             return;
         }
 
+        let blocks = self.todays_blocks();
+        let now = self.store.time;
+        let now_line = if on_today {
+            now_line_at(sections, now)
+        } else {
+            None
+        };
+        let cx = RowCx {
+            blocks: &blocks,
+            twelve_hour: self.twelve_hour,
+            draggable: self.screen != Screen::Done,
+        };
+
         let mut position = 0;
         for (n, section) in sections.iter().enumerate() {
-            // The screen's own title already says "Today" or "Someday".
-            let titled = !matches!(section.kind, SectionKind::Today | SectionKind::Someday);
-            if n > 0 || titled {
-                ui.add_space(if n == 0 { 10.0 } else { 22.0 });
+            if on_today {
+                ui.add_space(if n == 0 { 4.0 } else { 14.0 });
+                if now_line == Some(n) {
+                    self.now_line(ui, p);
+                    ui.add_space(10.0);
+                }
+            } else {
+                // The screen's own title already says "Someday".
+                let titled = section.kind != SectionKind::Someday;
+                if n > 0 || titled {
+                    ui.add_space(if n == 0 { 10.0 } else { 22.0 });
+                }
+                if titled {
+                    ui.label(
+                        RichText::new(&section.title)
+                            .size(12.0)
+                            .variation("wght", 600.0)
+                            .color(p.secondary),
+                    );
+                    ui.add_space(2.0);
+                }
             }
-            if titled {
+
+            let count = section.rows.len();
+            let rows =
+                indented(ui, indent, |ui| {
+                    for (i, row) in section.rows.iter().enumerate() {
+                        let todo = &self.store.todos[row.todo];
+                        let is_editing = self.editing.as_ref().is_some_and(|e| {
+                            e.todo.line == todo.line && e.todo.index == todo.index
+                        });
+                        if is_editing {
+                            edit_row(ui, p, self.editing.as_mut().expect("editing"), actions);
+                            position += 1;
+                            continue;
+                        }
+                        // On a later day, a todo's time is its label.
+                        let label = row.label.clone().or_else(|| match section.kind {
+                            SectionKind::Day(_) => todo.at.map(|slot| slot.label(cx.twelve_hour)),
+                            _ => None,
+                        });
+                        let dragged = self.drag.as_ref().is_some_and(|d| {
+                            d.todo.line == todo.line && d.todo.index == todo.index
+                        });
+                        let state = RowState {
+                            selected: self.selected == Some(position),
+                            last: i + 1 == count,
+                            position,
+                        };
+                        let response = ui
+                            .scope(|ui| {
+                                if dragged {
+                                    ui.set_opacity(0.35);
+                                }
+                                todo_row(ui, p, todo, label.as_deref(), state, &cx, actions)
+                            })
+                            .inner;
+                        if cx.draggable && response.drag_started() {
+                            actions.push(Action::StartDrag(Drag {
+                                todo: todo.clone(),
+                                kind: section.kind,
+                                position,
+                            }));
+                        }
+                        self.spots.push(Spot {
+                            rect: response.rect,
+                            kind: section.kind,
+                            todo: todo.clone(),
+                            position,
+                        });
+                        position += 1;
+                    }
+                    // Room under the block's last todo for its end time.
+                    if let SectionKind::Block(Slot { end: Some(_), .. }) = section.kind {
+                        ui.add_space(14.0);
+                    }
+                });
+            if on_today {
+                time_column(
+                    ui,
+                    p,
+                    section.kind,
+                    &section.title,
+                    rows,
+                    now,
+                    cx.twelve_hour,
+                );
+            }
+        }
+        if now_line == Some(sections.len()) {
+            ui.add_space(14.0);
+            self.now_line(ui, p);
+        }
+    }
+
+    /// A line across the list at the time now, between blocks of time.
+    fn now_line(&self, ui: &mut egui::Ui, p: &Palette) {
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 12.0), Sense::hover());
+        let y = rect.center().y;
+        let painter = ui.painter();
+        painter.text(
+            pos2(rect.left() + GUTTER - 18.0, y),
+            Align2::RIGHT_CENTER,
+            clock(self.store.time, self.twelve_hour),
+            FontId::proportional(12.0),
+            p.accent,
+        );
+        let x = rect.left() + GUTTER - 10.0;
+        painter.circle_filled(pos2(x, y), 3.5, p.accent);
+        painter.hline(x..=rect.right(), y, Stroke::new(1.0, p.accent));
+    }
+
+    /// While a todo is being dragged: shows where it would go, and moves it
+    /// there when it's let go.
+    fn drag_and_drop(&mut self, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
+        let Some(drag) = self.drag.clone() else {
+            return;
+        };
+        let (pointer, released, down, escape) = ui.input(|i| {
+            (
+                i.pointer.interact_pos(),
+                i.pointer.primary_released(),
+                i.pointer.primary_down(),
+                i.key_pressed(Key::Escape),
+            )
+        });
+        if escape {
+            self.drag = None;
+            return;
+        }
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        let target = pointer
+            .filter(|at| ui.clip_rect().contains(*at))
+            .and_then(|at| self.drop_target(at, &drag));
+
+        if let Some((i, before)) = target {
+            let rect = self.spots[i].rect;
+            // Halfway into the gap between rows.
+            let y = if before {
+                rect.top() - 2.0
+            } else {
+                rect.bottom() + 2.0
+            };
+            let left = rect.left() + 2.0;
+            let painter = ui.painter();
+            painter.circle_stroke(pos2(left + 3.0, y), 3.0, Stroke::new(1.5, p.accent));
+            painter.hline((left + 6.0)..=rect.right(), y, Stroke::new(2.0, p.accent));
+        }
+        if let Some(at) = pointer {
+            egui::Area::new(egui::Id::unique("dragged-todo"))
+                .order(egui::Order::Tooltip)
+                .fixed_pos(at + vec2(14.0, -12.0))
+                .interactable(false)
+                .show(ui.ctx(), |ui| {
+                    egui::Frame::new()
+                        .fill(p.elevated)
+                        .stroke(Stroke::new(1.0, p.separator))
+                        .corner_radius(6)
+                        .inner_margin(egui::Margin::symmetric(10, 5))
+                        .shadow(ui.style().visuals.popup_shadow)
+                        .show(ui, |ui| {
+                            ui.label(RichText::new(&drag.todo.title).size(13.0).color(p.text));
+                        });
+                });
+        }
+
+        if released || !down {
+            if released && let Some((i, before)) = target {
+                actions.push(Action::Change(self.drop_change(&drag, i, before)));
+            }
+            self.drag = None;
+        }
+    }
+
+    /// The row nearest the pointer that the dragged todo can go next to, and
+    /// whether it goes before it. It can be reordered within its section, and
+    /// on Today it can also go into any block of time, or Anytime.
+    fn drop_target(&self, at: egui::Pos2, drag: &Drag) -> Option<(usize, bool)> {
+        let allowed = |kind: SectionKind| {
+            kind == drag.kind
+                || (self.screen == Screen::Today
+                    && matches!(kind, SectionKind::Block(_) | SectionKind::Anytime))
+        };
+        let distance = |rect: Rect| {
+            if at.y < rect.top() {
+                rect.top() - at.y
+            } else {
+                (at.y - rect.bottom()).max(0.0)
+            }
+        };
+        let (i, spot) = self
+            .spots
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| allowed(s.kind))
+            .min_by(|(_, a), (_, b)| distance(a.rect).total_cmp(&distance(b.rect)))?;
+        let before = at.y < spot.rect.center().y;
+        // Next to where it already is changes nothing.
+        let same_place = spot.position == drag.position
+            || (spot.kind == drag.kind
+                && ((before && spot.position == drag.position + 1)
+                    || (!before && spot.position + 1 == drag.position)));
+        (!same_place).then_some((i, before))
+    }
+
+    fn drop_change(&self, drag: &Drag, target: usize, before: bool) -> Change {
+        let spot = &self.spots[target];
+        let place = if before {
+            Place::before(&spot.todo)
+        } else {
+            Place::after(&spot.todo)
+        };
+        if spot.kind == drag.kind {
+            drag.todo.place(place)
+        } else {
+            let at = match spot.kind {
+                SectionKind::Block(slot) => Some(slot),
+                _ => None,
+            };
+            drag.todo.set_time_and_place(at, self.store.today, place)
+        }
+    }
+
+    /// The Set Time box, for typing a time or block of time.
+    fn time_box(&mut self, ctx: &egui::Context, p: &Palette) {
+        let Some(timing) = &mut self.timing else {
+            return;
+        };
+        let mut save = false;
+        let mut cancel = false;
+        let frame = egui::Frame::new()
+            .fill(p.elevated)
+            .stroke(Stroke::new(1.0, p.separator))
+            .corner_radius(12)
+            .inner_margin(egui::Margin::same(16))
+            .shadow(ctx.global_style().visuals.window_shadow);
+        let modal = egui::Modal::new(egui::Id::unique("time-box"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                ui.set_width(260.0);
                 ui.label(
-                    RichText::new(&section.title)
-                        .size(12.0)
+                    RichText::new("Set Time")
+                        .size(13.0)
                         .variation("wght", 600.0)
-                        .color(p.secondary),
+                        .color(p.text),
                 );
                 ui.add_space(2.0);
-            }
-            let count = section.rows.len();
-            for (i, row) in section.rows.iter().enumerate() {
-                let todo = &self.store.todos[row.todo];
-                let is_editing = self
-                    .editing
-                    .as_ref()
-                    .is_some_and(|e| e.todo.line == todo.line && e.todo.index == todo.index);
-                if is_editing {
-                    edit_row(ui, p, self.editing.as_mut().expect("editing"), actions);
-                } else {
-                    let row_state = RowState {
-                        selected: self.selected == Some(position),
-                        last: i + 1 == count,
-                        position,
-                    };
-                    todo_row(ui, p, todo, row.label.as_deref(), row_state, actions);
+                ui.label(
+                    RichText::new(&timing.todo.title)
+                        .size(12.5)
+                        .color(p.secondary),
+                );
+                ui.add_space(10.0);
+                let field = ui.add(
+                    TextEdit::singleline(&mut timing.text)
+                        .frame(
+                            egui::Frame::new()
+                                .fill(p.hover)
+                                .corner_radius(6)
+                                .inner_margin(egui::Margin::symmetric(8, 6)),
+                        )
+                        .font(FontId::proportional(14.0))
+                        .text_color(p.text)
+                        .hint_text(RichText::new("9:00, or 9:00–11:00").color(p.tertiary))
+                        .desired_width(f32::INFINITY),
+                );
+                if timing.focus {
+                    field.request_focus();
+                    timing.focus = false;
                 }
-                position += 1;
+                if field.changed() {
+                    timing.error = false;
+                }
+                if field.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    save = true;
+                }
+                ui.add_space(6.0);
+                let (hint, color) = if timing.error {
+                    ("Try a time like 9:00, or a block like 9:00–11:00", p.danger)
+                } else {
+                    ("Return to set · Esc to cancel", p.tertiary)
+                };
+                ui.label(RichText::new(hint).size(11.5).color(color));
+                ui.add_space(10.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let set =
+                        egui::Button::new(RichText::new("Set").size(13.0).color(Color32::WHITE))
+                            .fill(p.accent)
+                            .corner_radius(6);
+                    save |= ui.add(set).clicked();
+                    if ui
+                        .add(egui::Button::new(RichText::new("Cancel").size(13.0)).frame(false))
+                        .clicked()
+                    {
+                        cancel = true;
+                    }
+                });
+            });
+
+        if save {
+            match typed_slot(&timing.text) {
+                Some(slot) => {
+                    let timing = self.timing.take().expect("timing");
+                    self.act(Action::SetTime(timing.todo, Some(slot)));
+                }
+                None => {
+                    timing.error = true;
+                    timing.focus = true;
+                }
             }
+        } else if cancel || modal.should_close() {
+            self.timing = None;
         }
     }
 
@@ -721,10 +1171,11 @@ impl eframe::App for TodoApp {
             }
             self.was_focused = focused;
         }
-        // A new day starts at midnight. Checking once a minute also catches
-        // waking from sleep.
-        self.store.set_today(Local::now().date_naive());
-        ctx.request_repaint_after(Duration::from_secs(60));
+        // Blocks end and a new day starts at midnight. Checking at each new
+        // minute also catches waking from sleep.
+        let now = Local::now().naive_local();
+        self.store.set_now(now);
+        ctx.request_repaint_after(Duration::from_secs(60 - now.second() as u64));
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -735,6 +1186,7 @@ impl eframe::App for TodoApp {
         self.main_area(ui, &p);
         self.message(&ctx, &p);
         self.date_picker(&ctx, &p);
+        self.time_box(&ctx, &p);
         self.title_bar_area(ui);
     }
 }
@@ -745,6 +1197,9 @@ const TEXT_X: f32 = 34.0;
 /// A row's height when its text fits on one line.
 const ROW_HEIGHT: f32 = 34.0;
 const SIDEBAR_WIDTH: f32 = 196.0;
+/// Today's time column: times and section names right-aligned in it, with a
+/// block's line near its right edge.
+const GUTTER: f32 = 84.0;
 /// Menus are this wide.
 const MENU_WIDTH: f32 = 180.0;
 /// The list doesn't get wider than this, so lines stay easy to read.
@@ -757,6 +1212,142 @@ struct RowState {
     position: usize,
 }
 
+/// What every row on a screen needs to know.
+struct RowCx<'a> {
+    /// Today's blocks of time, for the Time menu.
+    blocks: &'a [Slot],
+    twelve_hour: bool,
+    /// Rows can be dragged to reorder them (not on Done).
+    draggable: bool,
+}
+
+/// Lays out `add` with space on its left, and returns the rect it used.
+fn indented(ui: &mut egui::Ui, indent: f32, add: impl FnOnce(&mut egui::Ui)) -> Rect {
+    ui.horizontal_top(|ui| {
+        ui.add_space(indent);
+        ui.vertical(add).response.rect
+    })
+    .inner
+}
+
+/// Where the now line goes among Today's sections: before the next block, or
+/// after the last. None when there are no blocks, or one is on now (it shows
+/// a dot on its line instead).
+fn now_line_at(sections: &[todo_core::Section], now: chrono::NaiveTime) -> Option<usize> {
+    let blocks: Vec<(usize, Slot)> = sections
+        .iter()
+        .enumerate()
+        .filter_map(|(i, s)| match s.kind {
+            SectionKind::Block(slot) => Some((i, slot)),
+            _ => None,
+        })
+        .collect();
+    if blocks
+        .iter()
+        .any(|(_, slot)| slot.start <= now && now < slot.over_at())
+    {
+        return None;
+    }
+    blocks
+        .iter()
+        .find(|(_, slot)| slot.start > now)
+        .map(|(i, _)| *i)
+        .or_else(|| blocks.last().map(|(i, _)| i + 1))
+}
+
+/// Today's time column beside a section: a block's start and end with a line
+/// between, or the section's name.
+fn time_column(
+    ui: &egui::Ui,
+    p: &Palette,
+    kind: SectionKind,
+    title: &str,
+    rows: Rect,
+    now: chrono::NaiveTime,
+    twelve_hour: bool,
+) {
+    let painter = ui.painter();
+    let left = rows.left() - GUTTER;
+    let text_x = left + GUTTER - 18.0;
+    let line_x = left + GUTTER - 10.0;
+    let first_y = rows.top() + ROW_HEIGHT / 2.0;
+    let font = FontId::proportional(12.0);
+    let SectionKind::Block(slot) = kind else {
+        painter.text(
+            pos2(text_x, first_y),
+            Align2::RIGHT_CENTER,
+            title,
+            font,
+            p.secondary,
+        );
+        return;
+    };
+    let over = slot.over_at() <= now;
+    let on_now = slot.start <= now && !over;
+    let color = if over {
+        p.tertiary
+    } else if on_now {
+        p.text
+    } else {
+        p.secondary
+    };
+    painter.text(
+        pos2(text_x, first_y),
+        Align2::RIGHT_CENTER,
+        clock(slot.start, twelve_hour),
+        font.clone(),
+        color,
+    );
+    if let Some(end) = slot.end {
+        painter.text(
+            pos2(text_x, rows.bottom() - 8.0),
+            Align2::RIGHT_CENTER,
+            clock(end, twelve_hour),
+            font,
+            color,
+        );
+    }
+    let (top, bottom) = (rows.top() + 6.0, rows.bottom() - 6.0);
+    let line = if on_now {
+        p.accent
+    } else if over {
+        p.separator
+    } else {
+        p.circle.gamma_multiply(0.5)
+    };
+    painter.line_segment(
+        [pos2(line_x, top), pos2(line_x, bottom)],
+        Stroke::new(2.0, line),
+    );
+    if on_now {
+        // A dot on the line where now is.
+        let length = slot
+            .over_at()
+            .signed_duration_since(slot.start)
+            .num_seconds();
+        let gone = now.signed_duration_since(slot.start).num_seconds();
+        let y = top + (bottom - top) * (gone as f32 / length.max(1) as f32).clamp(0.0, 1.0);
+        painter.circle_filled(pos2(line_x, y), 5.0, p.content);
+        painter.circle_filled(pos2(line_x, y), 3.5, p.accent);
+    }
+}
+
+/// A slot written so the Set Time box can read it back: "9:00-11:00", or
+/// "9:00am-11:00am" on a 12-hour Mac.
+fn typing_form(slot: Slot, twelve_hour: bool) -> String {
+    let one = |time: chrono::NaiveTime| {
+        if twelve_hour {
+            clock(time, true).replace(' ', "").to_lowercase()
+        } else {
+            clock(time, false)
+        }
+    };
+    match slot.end {
+        Some(end) => format!("{}-{}", one(slot.start), one(end)),
+        None => one(slot.start),
+    }
+}
+
 /// One todo: a circle to tick it off, its text, its label, and its note.
 fn todo_row(
     ui: &mut egui::Ui,
@@ -764,8 +1355,9 @@ fn todo_row(
     todo: &Todo,
     label: Option<&str>,
     state: RowState,
+    cx: &RowCx,
     actions: &mut Vec<Action>,
-) {
+) -> egui::Response {
     let width = ui.available_width();
     let right_pad = 8.0;
 
@@ -824,7 +1416,12 @@ fn todo_row(
         + if notes_height > 0.0 { 2.0 } else { 0.0 })
     .max(ROW_HEIGHT);
 
-    let (rect, row) = ui.allocate_exact_size(vec2(width, height), Sense::click());
+    let sense = if cx.draggable {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let (rect, row) = ui.allocate_exact_size(vec2(width, height), sense);
     let id = ui.scope_id().with(("row", todo.index, &todo.line));
     let circle_center = pos2(rect.left() + CIRCLE_X, rect.top() + ROW_HEIGHT / 2.0);
     let circle = ui
@@ -939,6 +1536,26 @@ fn todo_row(
                 ui.close();
             }
         });
+        ui.menu_button("Time", |ui| {
+            ui.set_min_width(MENU_WIDTH);
+            for slot in cx.blocks {
+                if menu_item(ui, &slot.label(cx.twelve_hour), todo.at == Some(*slot)).clicked() {
+                    actions.push(Action::SetTime(todo.clone(), Some(*slot)));
+                    ui.close();
+                }
+            }
+            if !cx.blocks.is_empty() {
+                ui.separator();
+            }
+            if menu_item(ui, "Other Time…", false).clicked() {
+                actions.push(Action::AskTime(todo.clone()));
+                ui.close();
+            }
+            if todo.at.is_some() && menu_item(ui, "No Time", false).clicked() {
+                actions.push(Action::SetTime(todo.clone(), None));
+                ui.close();
+            }
+        });
         if menu_item(ui, "Edit", false).clicked() {
             actions.push(Action::Edit(todo.clone()));
             ui.close();
@@ -949,6 +1566,7 @@ fn todo_row(
             ui.close();
         }
     });
+    row
 }
 
 /// A row being edited: its text and note, in place.

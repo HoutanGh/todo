@@ -162,6 +162,7 @@ fn builds_lines() {
             false,
             "Call the dentist",
             Some(When::Day(date(2026, 12, 1))),
+            None,
             None
         ),
         "- [ ] Call the dentist @day:2026-12-01"
@@ -171,6 +172,7 @@ fn builds_lines() {
             false,
             "Sort out insurance",
             Some(When::Month(date(2026, 12, 1))),
+            None,
             None
         ),
         "- [ ] Sort out insurance @month:2026-12"
@@ -180,17 +182,18 @@ fn builds_lines() {
             true,
             "Buy milk",
             Some(When::Day(date(2026, 11, 30))),
+            None,
             Some(date(2026, 11, 30))
         ),
         "- [x] Buy milk @day:2026-11-30 done:2026-11-30"
     );
     assert_eq!(
-        todo_line(false, "  Learn\nRust  ", None, None),
+        todo_line(false, "  Learn\nRust  ", None, None, None),
         "- [ ] Learn Rust"
     );
     // An open todo never carries a done date.
     assert_eq!(
-        todo_line(false, "Undo me", None, Some(date(2026, 11, 30))),
+        todo_line(false, "Undo me", None, None, Some(date(2026, 11, 30))),
         "- [ ] Undo me"
     );
 }

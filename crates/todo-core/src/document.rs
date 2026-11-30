@@ -6,6 +6,7 @@
 
 use chrono::NaiveDate;
 
+use crate::time::{Slot, parse_slot};
 use crate::when::{When, parse_ym, parse_ymd, ymd};
 
 /// The whole file, as lines.
@@ -26,12 +27,15 @@ pub struct Todo {
     /// The text, without the checkbox and tags.
     pub title: String,
     pub when: Option<When>,
+    /// Its time or block of time in the day. It only counts on a day todo.
+    pub at: Option<Slot>,
     pub done_on: Option<NaiveDate>,
     /// Its note, with the indentation taken off.
     pub note: Vec<String>,
     /// Its note lines exactly as they are in the file.
     pub raw_note: Vec<String>,
-    /// Tags the app couldn't read, like `@day:2026-13-40`, or a second "when" tag.
+    /// Tags the app couldn't read, like `@day:2026-13-40`, or a second "when" or
+    /// time tag.
     /// They're kept in the line; the todo shows in Someday with a warning.
     pub bad_tags: Vec<String>,
 }
@@ -56,23 +60,67 @@ impl Todo {
     /// Ticks it off (today), or un-ticks it.
     pub fn toggle_done(&self, today: NaiveDate) -> Change {
         let line = if self.done {
-            todo_line(false, &self.full_title(), self.when, None)
+            todo_line(false, &self.full_title(), self.when, self.at, None)
         } else {
-            todo_line(true, &self.full_title(), self.when, Some(today))
+            todo_line(true, &self.full_title(), self.when, self.at, Some(today))
         };
         self.replace_with(line, self.raw_note.clone())
     }
 
     /// Gives it a new "when" (or none). Unreadable tags are dropped, since the new
-    /// "when" replaces them.
+    /// "when" replaces them. Its time is kept if it moves to another day.
     pub fn move_to(&self, when: Option<When>) -> Change {
-        let line = todo_line(self.done, &self.title, when, self.done_on);
+        let at = match when {
+            Some(When::Day(_)) => self.at,
+            _ => None,
+        };
+        let line = todo_line(self.done, &self.title, when, at, self.done_on);
         self.replace_with(line, self.raw_note.clone())
+    }
+
+    /// Gives it a time or block of time, or takes its time away. A time means
+    /// a day, so it becomes a todo for today, unless it's already for today
+    /// or a later day.
+    pub fn set_time(&self, at: Option<Slot>, today: NaiveDate) -> Change {
+        let line = self.line_with_time(at, today);
+        self.replace_with(line, self.raw_note.clone())
+    }
+
+    /// Moves it next to another todo in the file, which changes the order it
+    /// shows in.
+    pub fn place(&self, to: Place) -> Change {
+        Change::Move {
+            line: self.line.clone(),
+            near: self.index,
+            to,
+        }
+    }
+
+    /// Gives it a time (or none) and moves it next to another todo: what
+    /// dragging it into another block does.
+    pub fn set_time_and_place(&self, at: Option<Slot>, today: NaiveDate, to: Place) -> Change {
+        let line = self.line_with_time(at, today);
+        Change::Many(vec![
+            self.replace_with(line.clone(), self.raw_note.clone()),
+            Change::Move {
+                line,
+                near: self.index,
+                to,
+            },
+        ])
+    }
+
+    fn line_with_time(&self, at: Option<Slot>, today: NaiveDate) -> String {
+        let when = match self.when {
+            Some(When::Day(day)) if day >= today => When::Day(day),
+            _ => When::Day(today),
+        };
+        todo_line(self.done, &self.title, Some(when), at, self.done_on)
     }
 
     /// Changes its text and note.
     pub fn edit(&self, title: &str, note: &str) -> Change {
-        let line = todo_line(self.done, title, self.when, self.done_on);
+        let line = todo_line(self.done, title, self.when, self.at, self.done_on);
         self.replace_with(line, note_lines(note))
     }
 
@@ -112,6 +160,41 @@ pub enum Change {
         at: Option<usize>,
         lines: Vec<String>,
     },
+    /// Move the todo whose line reads `line`, with its note, to another place.
+    Move {
+        line: String,
+        near: usize,
+        to: Place,
+    },
+    /// Several changes, made one after another. If one can't be made, none are.
+    Many(Vec<Change>),
+}
+
+/// Where a todo is moved to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// Just before the todo whose line reads `line` (the one nearest `near`).
+    Before { line: String, near: usize },
+    /// Just after that todo and its note.
+    After { line: String, near: usize },
+    /// At a line number. Used to undo a move.
+    At(usize),
+}
+
+impl Place {
+    pub fn before(todo: &Todo) -> Self {
+        Place::Before {
+            line: todo.line.clone(),
+            near: todo.index,
+        }
+    }
+
+    pub fn after(todo: &Todo) -> Self {
+        Place::After {
+            line: todo.line.clone(),
+            near: todo.index,
+        }
+    }
 }
 
 /// The todo a change was for isn't in the file any more (an agent changed or
@@ -164,6 +247,7 @@ impl Document {
                 done,
                 title: tags.title,
                 when: tags.when,
+                at: tags.at,
                 done_on: tags.done_on,
                 note,
                 raw_note,
@@ -175,10 +259,10 @@ impl Document {
     }
 
     /// A change that adds a new todo at the end of the list.
-    pub fn add(title: &str, when: Option<When>) -> Change {
+    pub fn add(title: &str, when: Option<When>, at: Option<Slot>) -> Change {
         Change::Insert {
             at: None,
-            lines: vec![todo_line(false, title, when, None)],
+            lines: vec![todo_line(false, title, when, at, None)],
         }
     }
 
@@ -221,6 +305,47 @@ impl Document {
                     near: index,
                     with: Vec::new(),
                 })
+            }
+            Change::Move { line, near, to } => {
+                let start = self.find(line, *near).ok_or(NotFound)?;
+                let end = self.block_end(start);
+                let block: Vec<String> = self.lines.drain(start..end).collect();
+                // Line numbers past the removed lines have moved up.
+                let shift = |n: usize| if n >= end { n - block.len() } else { n };
+                let index = match to {
+                    Place::Before { line, near } => self.find(line, shift(*near)),
+                    Place::After { line, near } => {
+                        self.find(line, shift(*near)).map(|i| self.block_end(i))
+                    }
+                    Place::At(at) => Some((*at).min(self.last_insert_index())),
+                };
+                let Some(index) = index else {
+                    self.lines.splice(start..start, block);
+                    return Err(NotFound);
+                };
+                let first = block[0].clone();
+                self.lines.splice(index..index, block);
+                Ok(Change::Move {
+                    line: first,
+                    near: index,
+                    to: Place::At(start),
+                })
+            }
+            Change::Many(changes) => {
+                let mut undo = Vec::new();
+                for change in changes {
+                    match self.apply(change) {
+                        Ok(inverse) => undo.push(inverse),
+                        Err(NotFound) => {
+                            for inverse in undo.iter().rev() {
+                                self.apply(inverse).expect("undoing what was just done");
+                            }
+                            return Err(NotFound);
+                        }
+                    }
+                }
+                undo.reverse();
+                Ok(Change::Many(undo))
             }
         }
     }
@@ -266,11 +391,12 @@ impl Document {
     }
 }
 
-/// Builds a todo's line: `- [x] Title @day:2026-12-01 done:2026-12-01`.
+/// Builds a todo's line: `- [x] Title @day:2026-12-01 @at:09:00 done:2026-12-01`.
 pub fn todo_line(
     done: bool,
     title: &str,
     when: Option<When>,
+    at: Option<Slot>,
     done_on: Option<NaiveDate>,
 ) -> String {
     let mut line = String::from(if done { "- [x] " } else { "- [ ] " });
@@ -278,6 +404,10 @@ pub fn todo_line(
     if let Some(when) = when {
         line.push(' ');
         line.push_str(&when.tag());
+    }
+    if let Some(at) = at {
+        line.push(' ');
+        line.push_str(&at.tag());
     }
     if let (true, Some(date)) = (done, done_on) {
         line.push_str(" done:");
@@ -322,6 +452,7 @@ fn is_note_line(line: &str) -> bool {
 struct Tags {
     title: String,
     when: Option<When>,
+    at: Option<Slot>,
     done_on: Option<NaiveDate>,
     bad: Vec<String>,
 }
@@ -332,6 +463,7 @@ fn split_tags(text: &str) -> Tags {
     let mut tags = Tags {
         title: String::new(),
         when: None,
+        at: None,
         done_on: None,
         bad: Vec::new(),
     };
@@ -343,6 +475,7 @@ fn split_tags(text: &str) -> Tags {
         let Some(read) = read_tag(token) else { break };
         match read {
             Some(Tag::When(when)) if tags.when.is_none() => tags.when = Some(when),
+            Some(Tag::At(slot)) if tags.at.is_none() => tags.at = Some(slot),
             Some(Tag::Done(date)) if tags.done_on.is_none() => tags.done_on = Some(date),
             _ => tags.bad.insert(0, token.to_owned()),
         }
@@ -357,6 +490,7 @@ fn split_tags(text: &str) -> Tags {
 
 enum Tag {
     When(When),
+    At(Slot),
     Done(NaiveDate),
 }
 
@@ -371,6 +505,8 @@ fn read_tag(token: &str) -> Option<Option<Tag>> {
         Some(parse_ym(value).map(|d| Tag::When(When::Month(d))))
     } else if let Some(value) = token.strip_prefix("@by:") {
         Some(parse_ymd(value).map(|d| Tag::When(When::By(d))))
+    } else if let Some(value) = token.strip_prefix("@at:") {
+        Some(parse_slot(value).map(Tag::At))
     } else {
         token
             .strip_prefix("done:")

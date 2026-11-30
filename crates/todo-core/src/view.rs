@@ -2,9 +2,10 @@
 //! Everything date-related lives here, worked out from today's date when the
 //! list is shown. The file keeps the original dates.
 
-use chrono::{Days, NaiveDate};
+use chrono::{Days, NaiveDate, NaiveDateTime, NaiveTime};
 
 use crate::document::Todo;
+use crate::time::Slot;
 use crate::when::{
     When, day_heading, days_between, month_name, month_start, short_date, week_start, weekday_short,
 };
@@ -39,8 +40,11 @@ impl Screen {
 /// Which section a row is in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum SectionKind {
-    // Today screen, in this order.
-    Today,
+    // Today screen, in this order: day todos left over from earlier days,
+    // today's blocks of time (earliest first), today's other todos.
+    Earlier,
+    Block(Slot),
+    Anytime,
     Due,
     ThisWeek,
     ThisMonth,
@@ -58,7 +62,9 @@ pub enum SectionKind {
 impl SectionKind {
     pub fn screen(self) -> Screen {
         match self {
-            SectionKind::Today
+            SectionKind::Earlier
+            | SectionKind::Block(_)
+            | SectionKind::Anytime
             | SectionKind::Due
             | SectionKind::ThisWeek
             | SectionKind::ThisMonth => Screen::Today,
@@ -70,7 +76,9 @@ impl SectionKind {
 
     pub fn title(self, today: NaiveDate) -> String {
         match self {
-            SectionKind::Today => "Today".into(),
+            SectionKind::Earlier => "Earlier".into(),
+            SectionKind::Block(slot) => slot.label(false),
+            SectionKind::Anytime => "Anytime".into(),
             SectionKind::Due => "Due".into(),
             SectionKind::ThisWeek => "This week".into(),
             SectionKind::ThisMonth => "This month".into(),
@@ -138,14 +146,16 @@ impl Screens {
     }
 }
 
-/// Works out every screen from the todos (in file order) and today's date.
-pub fn screens(todos: &[Todo], today: NaiveDate) -> Screens {
+/// Works out every screen from the todos (in file order) and the date and time
+/// now.
+pub fn screens(todos: &[Todo], now: NaiveDateTime) -> Screens {
+    let today = now.date();
     let mut placed: Vec<(SectionKind, Row)> = Vec::new();
 
     for (index, todo) in todos.iter().enumerate() {
         // Open todos, and ones ticked off today, show where they belong.
         if !todo.done || todo.done_on == Some(today) {
-            let (kind, label) = place(todo, today);
+            let (kind, label) = place(todo, today, now.time());
             placed.push((kind, Row { todo: index, label }));
         }
         if todo.done {
@@ -164,14 +174,19 @@ pub fn screens(todos: &[Todo], today: NaiveDate) -> Screens {
     }
 
     // Sections in order; rows keep file order, except Done, which is newest
-    // first (later in the file counts as newer on the same day).
+    // first (later in the file counts as newer on the same day). On a later
+    // day, todos with a time come first, earliest first.
     placed.sort_by_key(|(kind, row)| {
         let order = if kind.screen() == Screen::Done {
             usize::MAX - row.todo
         } else {
             row.todo
         };
-        (*kind, order)
+        let time = match kind {
+            SectionKind::Day(_) => (todos[row.todo].at.is_none(), todos[row.todo].at),
+            _ => (false, None),
+        };
+        (*kind, time, order)
     });
 
     let mut result = Screens::default();
@@ -195,19 +210,21 @@ pub fn screens(todos: &[Todo], today: NaiveDate) -> Screens {
 }
 
 /// Where an open todo shows, and its label.
-fn place(todo: &Todo, today: NaiveDate) -> (SectionKind, Option<String>) {
+fn place(todo: &Todo, today: NaiveDate, time: NaiveTime) -> (SectionKind, Option<String>) {
     if todo.has_problem() {
         return (SectionKind::Someday, None);
     }
     match todo.when {
         None => (SectionKind::Someday, None),
-        Some(When::Day(date)) => {
-            if date > today {
-                (SectionKind::Day(date), None)
-            } else {
-                (SectionKind::Today, day_label(date, today))
+        Some(When::Day(date)) if date > today => (SectionKind::Day(date), None),
+        Some(When::Day(date)) if date < today => (SectionKind::Earlier, day_label(date, today)),
+        Some(When::Day(_)) => match todo.at {
+            Some(slot) => {
+                let missed = !todo.done && slot.over_at() <= time;
+                (SectionKind::Block(slot), missed.then(|| "not done".into()))
             }
-        }
+            None => (SectionKind::Anytime, None),
+        },
         Some(When::Week(date)) => {
             let monday = week_start(date);
             let this_monday = week_start(today);

@@ -70,7 +70,7 @@ fn tick_off_keeps_the_note() {
 
 #[test]
 fn add_goes_at_the_end() {
-    let add = Document::add("Clean the car", Choice::ThisWeek.when(today()));
+    let add = Document::add("Clean the car", Choice::ThisWeek.when(today()), None);
     assert_eq!(
         apply_and_undo(FILE, &add),
         format!("{FILE}- [ ] Clean the car @week:2026-11-30\n")
@@ -78,16 +78,16 @@ fn add_goes_at_the_end() {
 
     // Before trailing blank lines, and into an empty file.
     assert_eq!(
-        apply_and_undo("- [ ] A\n\n\n", &Document::add("B", None)),
+        apply_and_undo("- [ ] A\n\n\n", &Document::add("B", None, None)),
         "- [ ] A\n- [ ] B\n\n\n"
     );
     let mut empty = Document::parse("");
-    empty.apply(&Document::add("First", None)).unwrap();
+    empty.apply(&Document::add("First", None, None)).unwrap();
     assert_eq!(empty.text(), "- [ ] First\n");
 
     // A file without a final newline gets one.
     let mut no_newline = Document::parse("- [ ] A");
-    no_newline.apply(&Document::add("B", None)).unwrap();
+    no_newline.apply(&Document::add("B", None, None)).unwrap();
     assert_eq!(no_newline.text(), "- [ ] A\n- [ ] B\n");
 }
 

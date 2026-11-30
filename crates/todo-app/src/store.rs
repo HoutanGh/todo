@@ -5,7 +5,10 @@ use std::io;
 use std::path::PathBuf;
 use std::time::Instant;
 
-use todo_core::{Change, Document, NaiveDate, NotFound, Screens, Todo, screens};
+use chrono::Timelike;
+use todo_core::{
+    Change, Document, NaiveDate, NaiveDateTime, NaiveTime, NotFound, Screens, Todo, screens,
+};
 
 use crate::watch::Loaded;
 
@@ -15,6 +18,8 @@ pub struct Store {
     pub todos: Vec<Todo>,
     pub screens: Screens,
     pub today: NaiveDate,
+    /// The time now, to the minute.
+    pub time: NaiveTime,
     /// False until the first read finishes.
     pub loaded: bool,
     /// Shown instead of the list, e.g. when the file can't be read.
@@ -26,13 +31,14 @@ pub struct Store {
 }
 
 impl Store {
-    pub fn new(path: PathBuf, today: NaiveDate) -> Self {
+    pub fn new(path: PathBuf, now: NaiveDateTime) -> Self {
         Store {
             path,
             doc: Document::default(),
             todos: Vec::new(),
             screens: Screens::default(),
-            today,
+            today: now.date(),
+            time: to_the_minute(now),
             loaded: false,
             problem: None,
             message: None,
@@ -60,10 +66,14 @@ impl Store {
         }
     }
 
-    pub fn set_today(&mut self, today: NaiveDate) {
-        if today != self.today {
-            self.today = today;
-            self.screens = screens(&self.todos, today);
+    /// Keeps the date and time up to date. The screens change at midnight, and
+    /// when a block of time ends.
+    pub fn set_now(&mut self, now: NaiveDateTime) {
+        let time = to_the_minute(now);
+        if now.date() != self.today || time != self.time {
+            self.today = now.date();
+            self.time = time;
+            self.screens = screens(&self.todos, self.today.and_time(time));
         }
     }
 
@@ -108,6 +118,11 @@ impl Store {
         };
         let mut doc = Document::parse(&current);
         match doc.apply(change) {
+            // Nothing changed, like a todo dropped back where it was.
+            Ok(_) if doc.text() == current => {
+                self.set_doc(doc);
+                None
+            }
             Ok(undo) => match save(&self.path, &doc.text()) {
                 Ok(()) => {
                     self.set_doc(doc);
@@ -128,9 +143,13 @@ impl Store {
 
     fn set_doc(&mut self, doc: Document) {
         self.todos = doc.todos();
-        self.screens = screens(&self.todos, self.today);
+        self.screens = screens(&self.todos, self.today.and_time(self.time));
         self.doc = doc;
     }
+}
+
+fn to_the_minute(now: NaiveDateTime) -> NaiveTime {
+    NaiveTime::from_hms_opt(now.hour(), now.minute(), 0).expect("valid time")
 }
 
 /// Writes a hidden temporary file next to the list, then renames it over the

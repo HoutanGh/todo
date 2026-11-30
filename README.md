@@ -6,16 +6,17 @@ A small Mac app for a day-by-day todo list. You can type into it, or open Claude
 
 ## Where the list lives
 
+In this folder, next to the code:
+
 ```
-iCloud Drive/Todo/
-  todos.md     the list
-  AGENTS.md    how agents should handle the list (Codex reads this)
-  CLAUDE.md    one line, @AGENTS.md, so Claude Code reads the same rules
+todos.md     the list (in .gitignore, so it never goes to GitHub)
+AGENTS.md    how agents should handle the list, and the code (Codex reads this)
+CLAUDE.md    one line, @AGENTS.md, so Claude Code reads the same rules
 ```
 
-The app creates this folder and these files the first time it runs, from [`Templates/`](Templates). It never overwrites files that are already there. Your todos stay in iCloud Drive and never end up in this repo.
+The app reads the `todos.md` in the folder it was built from, and creates an empty one if there isn't one. If you move this folder, rebuild the app.
 
-To add todos by talking, open a Claude Code or Codex session in `iCloud Drive/Todo` (on disk: `~/Library/Mobile Documents/com~apple~CloudDocs/Todo`). The agent brainstorms with you, shows the exact changes, and only writes after you say yes.
+To add todos by talking, open a Claude Code or Codex chat in this folder. The agent brainstorms with you, shows the exact changes, and only writes to `todos.md` after you say yes. It edits the file directly, and the app updates by itself.
 
 ## Building
 
@@ -45,11 +46,10 @@ While working on the app, set `TODO_DIR` to point it at another folder, so it ne
 TODO_DIR=/tmp/todo-test cargo run -p todo-app
 ```
 
-`TODO_APPEARANCE=light` or `TODO_APPEARANCE=dark` forces an appearance, for checking both.
+`TODO_APPEARANCE=light` or `TODO_APPEARANCE=dark` forces an appearance, and `TODO_CLOCK=12` or `TODO_CLOCK=24` forces the time format, for checking both.
 
 ## Layout
 
-- `crates/todo-core`: the file format and date rules, with tests. No UI.
+- `crates/todo-core`: the file format, dates, times and blocks, with tests. No UI.
 - `crates/todo-app`: the egui app: screens, the look (`theme.rs`), the store, undo and file watching.
-- `Templates/`: the starter files the app installs in the list folder.
 - `scripts/bundle.sh`: builds `Todo.app`.

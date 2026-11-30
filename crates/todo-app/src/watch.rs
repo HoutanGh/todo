@@ -2,7 +2,7 @@
 //!
 //! Watches the folder rather than the file, because agents and editors often
 //! save by replacing the file. Reads happen on a background thread, so a slow
-//! iCloud download never freezes the window.
+//! read never freezes the window.
 
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

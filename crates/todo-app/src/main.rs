@@ -1,7 +1,7 @@
 //! Todo: a small day-by-day todo list for the Mac.
 //!
-//! The list is `todos.md` in `iCloud Drive/Todo`. Claude or Codex can edit it
-//! too; the app notices and reloads.
+//! The list is `todos.md` in the repo folder the app was built from. Claude or
+//! Codex can edit it too; the app notices and reloads.
 
 mod app;
 mod folder;

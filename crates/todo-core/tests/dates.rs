@@ -1,6 +1,6 @@
 //! The date rules: where each todo shows, and its label.
 
-use todo_core::{Choice, Document, NaiveDate, Screen, When, screens, week_start};
+use todo_core::{Choice, Document, NaiveDate, NaiveTime, Screen, When, screens, week_start};
 
 fn date(y: i32, m: u32, d: u32) -> NaiveDate {
     NaiveDate::from_ymd_opt(y, m, d).unwrap()
@@ -8,8 +8,19 @@ fn date(y: i32, m: u32, d: u32) -> NaiveDate {
 
 /// Each section of a screen as (title, [(todo title, label)]).
 fn show(text: &str, today: NaiveDate, screen: Screen) -> Vec<(String, Vec<(String, String)>)> {
+    show_at(text, today, "00:00", screen)
+}
+
+/// The same, at a time of day like "11:40".
+fn show_at(
+    text: &str,
+    today: NaiveDate,
+    time: &str,
+    screen: Screen,
+) -> Vec<(String, Vec<(String, String)>)> {
     let todos = Document::parse(text).todos();
-    let screens = screens(&todos, today);
+    let time = NaiveTime::parse_from_str(time, "%H:%M").unwrap();
+    let screens = screens(&todos, today.and_time(time));
     screens
         .get(screen)
         .iter()
@@ -55,10 +66,8 @@ fn spec_example_today_screen() {
     assert_eq!(
         show(SPEC_EXAMPLE, date(2026, 12, 1), Screen::Today),
         vec![
-            s(
-                "Today",
-                &[("Call the dentist", ""), ("Reply to Sam", "from Fri")]
-            ),
+            s("Earlier", &[("Reply to Sam", "from Fri")]),
+            s("Anytime", &[("Call the dentist", "")]),
             s("Due", &[("Submit visa form", "4 days left")]),
             s("This week", &[("Clean the car", "")]),
             s("This month", &[("Sort out insurance", "")]),
@@ -91,16 +100,18 @@ fn days_roll_over_with_labels() {
 ";
     assert_eq!(
         show(text, date(2026, 12, 1), Screen::Today),
-        vec![s(
-            "Today",
-            &[
-                ("Six days ago", "from Wed"),
-                ("A week ago", "from 24 Nov"),
-                ("Yesterday", "from Mon"),
-                ("Today", ""),
-                ("Last year", "from 24 Dec 2025"),
-            ]
-        )]
+        vec![
+            s(
+                "Earlier",
+                &[
+                    ("Six days ago", "from Wed"),
+                    ("A week ago", "from 24 Nov"),
+                    ("Yesterday", "from Mon"),
+                    ("Last year", "from 24 Dec 2025"),
+                ]
+            ),
+            s("Anytime", &[("Today", "")]),
+        ]
     );
     assert_eq!(
         show(text, date(2026, 12, 1), Screen::Upcoming),
@@ -255,7 +266,7 @@ fn month_lengths_and_leap_years() {
             date(2028, 3, 1),
             Screen::Today
         ),
-        vec![s("Today", &[("Slid", "from Mon")])]
+        vec![s("Earlier", &[("Slid", "from Mon")])]
     );
     // Menu choices turn into real dates.
     assert_eq!(
@@ -306,7 +317,8 @@ fn done_today_stays_until_tomorrow() {
     assert_eq!(
         show(text, today, Screen::Today),
         vec![
-            s("Today", &[("Done today", "from Mon"), ("Still open", "")]),
+            s("Earlier", &[("Done today", "from Mon")]),
+            s("Anytime", &[("Still open", "")]),
             s("Due", &[("Done today, due one", "19 days left")]),
         ]
     );
@@ -319,7 +331,7 @@ fn done_today_stays_until_tomorrow() {
     let tomorrow = date(2026, 12, 2);
     assert_eq!(
         show(text, tomorrow, Screen::Today),
-        vec![s("Today", &[("Still open", "from Tue")])]
+        vec![s("Earlier", &[("Still open", "from Tue")])]
     );
     assert_eq!(show(text, tomorrow, Screen::Someday), vec![]);
 }
@@ -359,7 +371,7 @@ fn broken_todos_show_in_someday() {
 #[test]
 fn open_counts() {
     let todos = Document::parse(SPEC_EXAMPLE).todos();
-    let screens = screens(&todos, date(2026, 12, 1));
+    let screens = screens(&todos, date(2026, 12, 1).and_time(NaiveTime::MIN));
     assert_eq!(screens.open_count(Screen::Today, &todos), 5);
     assert_eq!(screens.open_count(Screen::Someday, &todos), 1);
     assert_eq!(screens.open_count(Screen::Done, &todos), 0);

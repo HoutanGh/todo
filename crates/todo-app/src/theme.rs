@@ -100,12 +100,7 @@ impl Accent {
     /// Reads the accent color from the system settings. Multicolor (no
     /// setting) means blue.
     pub fn from_system() -> Self {
-        let value = std::process::Command::new("defaults")
-            .args(["read", "-g", "AppleAccentColor"])
-            .output()
-            .ok()
-            .and_then(|out| String::from_utf8(out.stdout).ok())
-            .and_then(|text| text.trim().parse::<i32>().ok());
+        let value = read_default("AppleAccentColor").and_then(|text| text.parse::<i32>().ok());
         match value {
             Some(-1) => Accent::Graphite,
             Some(0) => Accent::Red,
@@ -132,6 +127,47 @@ impl Accent {
         };
         hex(if dark { dark_value } else { light })
     }
+}
+
+/// Whether the Mac shows 12-hour time (9:00 AM) rather than 24-hour (9:00),
+/// from System Settings › General › Date & Time, or the region's usual way.
+/// `TODO_CLOCK=12` or `TODO_CLOCK=24` overrides it, for checking both.
+pub fn uses_12_hour() -> bool {
+    match std::env::var("TODO_CLOCK").as_deref() {
+        Ok("12") => return true,
+        Ok("24") => return false,
+        _ => {}
+    }
+    if read_default("AppleICUForce24HourTime").as_deref() == Some("1") {
+        return false;
+    }
+    if read_default("AppleICUForce12HourTime").as_deref() == Some("1") {
+        return true;
+    }
+    // "en_GB", or "en_US@rg=gbzzzz" when the region differs from the language.
+    let locale = read_default("AppleLocale").unwrap_or_default();
+    let region = match locale.split_once("@rg=") {
+        Some((_, rg)) => rg.get(..2).unwrap_or_default().to_uppercase(),
+        None => locale
+            .split(['_', '@'])
+            .nth(1)
+            .unwrap_or_default()
+            .to_uppercase(),
+    };
+    matches!(
+        region.as_str(),
+        "US" | "CA" | "AU" | "NZ" | "IN" | "PH" | "PK" | "EG" | "SA" | "BD" | "MY" | "CO"
+    )
+}
+
+fn read_default(key: &str) -> Option<String> {
+    let out = std::process::Command::new("defaults")
+        .args(["read", "-g", key])
+        .output()
+        .ok()?;
+    out.status
+        .success()
+        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
 fn hex(rgb: u32) -> Color32 {
