@@ -68,11 +68,12 @@ Tuesday 1 December
 
 ### Look
 
-- Quiet and minimal, close to Apple's own apps. There's no title bar: the window buttons sit over a light sidebar, and the window moves by dragging its top edge.
+- Quiet and minimal, like a page of paper. There's no title bar: the window buttons sit over a light sidebar, and the window moves by dragging its top edge.
 - Large bold screen titles, with today's full date under "Today". Small grey section titles. Rows separated by hairlines.
-- The Mac's system font (SF Pro).
-- Follows light and dark mode, and the accent color chosen in System Settings. The accent only marks ticked-off circles, the add field and the Save button; everything else is grey. Late deadlines are red.
-- Selected rows and screens get a soft grey highlight.
+- Warm papyrus colors: paper #F2E8D0 with dark brown text in light mode, deep brown #221E17 with cream text in dark mode.
+- Text in Source Serif 4, built into the app (SIL Open Font License, in `crates/todo-app/assets`), with the system font (SF Pro) for any character it lacks.
+- Follows light and dark mode, and the accent color chosen in System Settings. The accent only marks ticked-off circles, the add field and the Save button; everything else is brown and beige. Late deadlines are red.
+- Selected rows and screens get a soft darker highlight.
 - Times follow the Mac's 12- or 24-hour setting.
 
 ### In the app
@@ -115,7 +116,7 @@ What `AGENTS.md` tells the agent:
 ### Stack
 
 - Rust (stable, 2024 edition) with egui, through `eframe`. Mac only for now, macOS 26 and later.
-- Why egui and not SwiftUI: most todos will come in through Claude or Codex, so the app is mainly for seeing the list and ticking things off. egui keeps that to one language, one project and `cargo run`, with no Xcode. The trade-off is that egui draws its own controls, so the app looks like a tidy tool rather than an Apple app. It uses the Mac's system font (`/System/Library/Fonts/SFNS.ttf`, falling back to egui's own) and follows light and dark mode.
+- Why egui and not SwiftUI: most todos will come in through Claude or Codex, so the app is mainly for seeing the list and ticking things off. egui keeps that to one language, one project and `cargo run`, with no Xcode. The trade-off is that egui draws its own controls, so the app looks like a tidy tool rather than an Apple app. It uses Source Serif 4, built in with `include_bytes!`, with the Mac's system font (`/System/Library/Fonts/SFNS.ttf`) behind it, and follows light and dark mode.
 - Three dependencies: `eframe` for the window, `chrono` for dates and `notify` for watching the folder. The "By a date…" calendar is a small one built into the app.
 - A Cargo workspace with two crates:
   - **`todo-core`**, a library: the file format and the date rules, with no UI, so `cargo test` runs in seconds.

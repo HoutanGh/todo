@@ -1,5 +1,5 @@
-//! The app's look: a quiet, Mac-like palette for light and dark mode, the
-//! system font, and the accent color chosen in System Settings.
+//! The app's look: a warm papyrus palette for light and dark mode, Source
+//! Serif for text, and the accent color chosen in System Settings.
 
 use eframe::egui::{
     self, Color32, CornerRadius, FontData, FontFamily, FontId, FontInsert, FontPriority,
@@ -9,7 +9,7 @@ use eframe::egui::{
 /// Colors for one appearance (light or dark).
 ///
 /// Text colors meet 4.5:1 contrast on their backgrounds: secondary text is
-/// #6E6E73 on white (5.1:1) and #98989D on #1C1C1E (5.8:1).
+/// #6B5D45 on papyrus #F2E8D0 (5.3:1) and #A89B82 on #221E17 (6.1:1).
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
     /// The list's background.
@@ -39,14 +39,14 @@ impl Palette {
         let accent_color = accent.color(dark);
         if dark {
             Palette {
-                content: hex(0x1C1C1E),
-                sidebar: hex(0x242426),
-                elevated: hex(0x2C2C2E),
-                text: hex(0xF5F5F7),
-                secondary: hex(0x98989D),
-                tertiary: hex(0x6E6E73),
-                separator: hex(0x333336),
-                circle: hex(0x6E6E73),
+                content: hex(0x221E17),
+                sidebar: hex(0x2A251D),
+                elevated: hex(0x312B22),
+                text: hex(0xF0E6D0),
+                secondary: hex(0xA89B82),
+                tertiary: hex(0x7A6E5A),
+                separator: hex(0x3A3328),
+                circle: hex(0x7F7360),
                 hover: Color32::from_white_alpha(12),
                 selected: Color32::from_white_alpha(22),
                 accent: accent_color,
@@ -55,18 +55,18 @@ impl Palette {
             }
         } else {
             Palette {
-                content: hex(0xFFFFFF),
-                sidebar: hex(0xF5F5F7),
-                elevated: hex(0xFFFFFF),
-                text: hex(0x1D1D1F),
-                secondary: hex(0x6E6E73),
-                tertiary: hex(0x8E8E93),
-                separator: hex(0xE8E8ED),
-                circle: hex(0x8E8E93),
+                content: hex(0xF2E8D0),
+                sidebar: hex(0xE9DDC0),
+                elevated: hex(0xF7EFDB),
+                text: hex(0x2B2418),
+                secondary: hex(0x6B5D45),
+                tertiary: hex(0x8A7B60),
+                separator: hex(0xDDD0B0),
+                circle: hex(0x8F7F62),
                 hover: Color32::from_black_alpha(9),
                 selected: Color32::from_black_alpha(17),
                 accent: accent_color,
-                danger: hex(0xD70015),
+                danger: hex(0xB3261E),
                 shadow: Color32::from_black_alpha(40),
             }
         }
@@ -174,8 +174,14 @@ fn hex(rgb: u32) -> Color32 {
     Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }
 
+/// Source Serif 4, built into the app (SIL Open Font License, see
+/// `assets/SourceSerif-LICENSE.md`).
+const SOURCE_SERIF: &[u8] = include_bytes!("../assets/SourceSerif4-Regular.ttf");
+
 /// Sets up fonts and both appearances.
 pub fn install(ctx: &egui::Context) {
+    // The system font first, so it's there for any character Source Serif
+    // lacks; Source Serif then goes in front of it.
     match std::fs::read("/System/Library/Fonts/SFNS.ttf") {
         Ok(bytes) => ctx.add_font(FontInsert::new(
             "SF",
@@ -185,8 +191,16 @@ pub fn install(ctx: &egui::Context) {
                 priority: FontPriority::Highest,
             }],
         )),
-        Err(e) => eprintln!("Using egui's own font, as the system font couldn't be read: {e}"),
+        Err(e) => eprintln!("The system font couldn't be read, so it isn't a fallback: {e}"),
     }
+    ctx.add_font(FontInsert::new(
+        "Source Serif",
+        FontData::from_static(SOURCE_SERIF),
+        vec![InsertFontFamily {
+            family: FontFamily::Proportional,
+            priority: FontPriority::Highest,
+        }],
+    ));
 
     // For checking both appearances without changing the system setting.
     match std::env::var("TODO_APPEARANCE").as_deref() {
@@ -246,7 +260,7 @@ fn apply(style: &mut egui::Style, p: &Palette) {
     v.hyperlink_color = p.accent;
     v.warn_fg_color = p.danger;
     v.error_fg_color = p.danger;
-    v.selection.bg_fill = p.accent.gamma_multiply(if p.content == hex(0xFFFFFF) {
+    v.selection.bg_fill = p.accent.gamma_multiply(if p.content.r() > 128 {
         0.2
     } else {
         0.35
