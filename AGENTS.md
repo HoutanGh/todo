@@ -63,6 +63,7 @@ When they ask what's on the list, read `todos.md` and sum it up the way the app 
 - Weeks start on Monday. For example, if today is Tue 1 Dec 2026, "this week" is `@week:2026-11-30`, "next week" is `@week:2026-12-07` and "within 2 weeks" is `@by:2026-12-15`.
 - To tick a todo off, change `- [ ]` to `- [x]` and add `done:` with today's date at the end: `- [x] Buy milk @day:2026-11-30 done:2026-11-30`.
 - To move a todo, change its tag. Never give it a second one.
+- A todo can have `#tags`, like `#kanhwa`, to group it with others. The app can show only one tag's todos. Put tags at the end of the text, before the "when" tag: `- [ ] Release the app #kanhwa @day:2026-12-05`. When they mention a project that has a tag, give new todos for it that tag.
 - A note goes on the lines right under its todo, indented 4 spaces.
 - Add new todos at the end of the file, unless the order matters (see below).
 - Leave every other line (headings, blank lines, text) exactly as it is.

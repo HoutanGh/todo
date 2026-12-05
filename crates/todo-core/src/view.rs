@@ -136,6 +136,64 @@ impl Screens {
         }
     }
 
+    /// Only the rows whose todo has the tag. Sections left empty are dropped.
+    pub fn only_tag(mut self, todos: &[Todo], tag: &str) -> Screens {
+        for list in [
+            &mut self.today,
+            &mut self.upcoming,
+            &mut self.someday,
+            &mut self.done,
+        ] {
+            for section in list.iter_mut() {
+                section.rows.retain(|r| todos[r.todo].has_tag(tag));
+            }
+            list.retain(|s| !s.rows.is_empty());
+        }
+        self
+    }
+
+    /// A tag's own page: all its todos, under Today, then each later day, week
+    /// and month, then Someday, then Done.
+    pub fn tag_page(&self, todos: &[Todo], tag: &str) -> Vec<Section> {
+        let only = self.clone().only_tag(todos, tag);
+        let mut page = Vec::new();
+        // Today's sections become one, with each todo's block or "from" as
+        // its label.
+        let today: Vec<Row> = only
+            .today
+            .iter()
+            .flat_map(|s| {
+                s.rows.iter().map(move |r| Row {
+                    todo: r.todo,
+                    label: r.label.clone().or_else(|| match s.kind {
+                        SectionKind::Block(slot) => Some(slot.label(false)),
+                        SectionKind::ThisWeek => Some("this week".into()),
+                        SectionKind::ThisMonth => Some("this month".into()),
+                        _ => None,
+                    }),
+                })
+            })
+            .collect();
+        if !today.is_empty() {
+            page.push(Section {
+                kind: SectionKind::Anytime,
+                title: "Today".into(),
+                rows: today,
+            });
+        }
+        page.extend(only.upcoming);
+        page.extend(only.someday);
+        let done: Vec<Row> = only.done.into_iter().flat_map(|s| s.rows).collect();
+        if !done.is_empty() {
+            page.push(Section {
+                kind: SectionKind::DoneUndated,
+                title: "Done".into(),
+                rows: done,
+            });
+        }
+        page
+    }
+
     /// How many open todos a screen shows.
     pub fn open_count(&self, screen: Screen, todos: &[Todo]) -> usize {
         self.get(screen)

@@ -42,7 +42,7 @@ A new day starts at midnight, local time. Weeks start on Monday.
 
 ### Screens
 
-A sidebar with Today, Upcoming, Someday and Done, and Settings at the bottom. The button beside the window buttons, or ⌃⌘S, hides and shows it.
+A sidebar with Today, Upcoming, Someday and Done, then Tags, and Settings at the bottom. The button beside the window buttons, or ⌃⌘S, hides and shows it.
 
 ```
 Today                        +  New todo         Today ⌄
@@ -64,6 +64,7 @@ Tuesday 1 December
 - **Upcoming:** future days, grouped by date ("Tomorrow · Wed 2 Dec", "Fri 11 Dec"), with timed todos first and their time as the label, then future weeks ("Next week", "Week of 14 Dec") and months ("January"). Deadlines live in Due, not here.
 - **Someday:** todos with no "when".
 - **Done:** ticked-off todos, newest first, grouped by the day they were done.
+- **Tags:** every `#tag` on the list, with its count of open todos. Click one to open its own page, titled "#kanhwa" with how many are left to do. It lists all that tag's todos: Today (with each one's block or "from" as its label), then later days, weeks and months, then Someday, then Done. The add field is there too, and a todo added there gets the tag. Rows on a tag page can't be dragged; reorder them on their own screen.
 
 ### Look
 
@@ -78,6 +79,7 @@ Tuesday 1 December
 - Text in Source Serif 4, built into the app (SIL Open Font License, in `crates/todo-app/assets`), with the system font (SF Pro) for any character it lacks.
 - Light or dark: Automatic (following the Mac), Light or Dark, picked in Settings. The tone only marks ticked-off circles, the add field, buttons and the time now; everything else is in the theme's quiet colors. Late deadlines are red.
 - Selected rows and screens get a soft darker highlight.
+- A todo's tags aren't shown in its text, but in grey on the right of its row, before its label. On a tag's page that tag is left off.
 - Times follow the Mac's 12- or 24-hour setting.
 
 ### In the app
@@ -152,6 +154,7 @@ What `AGENTS.md` tells the agent:
 - Anything else, such as headings, blank lines or plain text, is ignored by the app and kept exactly as it is.
 - Within a section, todos show in file order, so moving a line reorders it. On later days in Upcoming, timed todos come first, in time order. New todos go at the end of the file.
 - A todo with a broken tag, like `@day:2026-13-40` or `@at:25:00`, or with two "when" or time tags, shows in Someday with a warning mark. Its line is never rewritten or dropped on its own. Ticking it off keeps the broken tag; moving it replaces it.
+- A word like `#kanhwa` in the text is a tag: `#`, a letter, then letters, digits, `-` or `_`. Tags are matched ignoring case. `#3` isn't a tag. They go before the "when" tag, since tags only count at the end of the line: `- [ ] Release the app #kanhwa @day:2026-12-05`.
 - `- [X] ` (capital X) also counts as done.
 - UTF-8, with Unix line endings.
 

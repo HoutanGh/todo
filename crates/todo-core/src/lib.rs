@@ -9,7 +9,9 @@ mod time;
 mod view;
 mod when;
 
-pub use document::{Change, Document, NotFound, Place, Todo, note_lines, todo_line};
+pub use document::{
+    Change, Document, NotFound, Place, Todo, all_tags, note_lines, tag_name, todo_line,
+};
 pub use time::{Slot, clock, parse_slot, split_typed_slot, typed_slot};
 pub use view::{Row, Screen, Screens, Section, SectionKind, screens};
 pub use when::{Choice, When, day_heading, parse_ymd, short_date, week_start, ymd};

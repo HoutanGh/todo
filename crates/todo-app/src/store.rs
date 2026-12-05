@@ -7,7 +7,9 @@ use std::time::Instant;
 
 use chrono::Timelike;
 use todo_core::{
-    Change, Document, NaiveDate, NaiveDateTime, NaiveTime, NotFound, Screens, Todo, screens,
+    Change, Document, NaiveDate, NaiveDateTime, NaiveTime, NotFound, Screens, Section, Todo,
+    all_tags,
+    screens,
 };
 
 use crate::watch::Loaded;
@@ -16,7 +18,14 @@ pub struct Store {
     path: PathBuf,
     doc: Document,
     pub todos: Vec<Todo>,
+    /// What each screen shows.
     pub screens: Screens,
+    /// Every tag on the list, sorted.
+    pub tags: Vec<String>,
+    /// The tag whose page is open, if one is.
+    pub filter: Option<String>,
+    /// That tag's page: all its todos.
+    pub tag_page: Vec<Section>,
     pub today: NaiveDate,
     /// The time now, to the minute.
     pub time: NaiveTime,
@@ -37,6 +46,9 @@ impl Store {
             doc: Document::default(),
             todos: Vec::new(),
             screens: Screens::default(),
+            tags: Vec::new(),
+            filter: None,
+            tag_page: Vec::new(),
             today: now.date(),
             time: to_the_minute(now),
             loaded: false,
@@ -73,7 +85,7 @@ impl Store {
         if now.date() != self.today || time != self.time {
             self.today = now.date();
             self.time = time;
-            self.screens = screens(&self.todos, self.today.and_time(time));
+            self.refresh();
         }
     }
 
@@ -143,8 +155,25 @@ impl Store {
 
     fn set_doc(&mut self, doc: Document) {
         self.todos = doc.todos();
-        self.screens = screens(&self.todos, self.today.and_time(self.time));
         self.doc = doc;
+        self.refresh();
+    }
+
+    /// Opens a tag's page, or closes it.
+    pub fn set_filter(&mut self, filter: Option<String>) {
+        if self.filter != filter {
+            self.filter = filter;
+            self.refresh();
+        }
+    }
+
+    fn refresh(&mut self) {
+        self.tags = all_tags(&self.todos);
+        self.screens = screens(&self.todos, self.today.and_time(self.time));
+        self.tag_page = match &self.filter {
+            Some(tag) => self.screens.tag_page(&self.todos, tag),
+            None => Vec::new(),
+        };
     }
 }
 

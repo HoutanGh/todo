@@ -57,6 +57,40 @@ impl Todo {
         text
     }
 
+    /// Its `#tags`, in lower case, in the order they're written, each once.
+    pub fn tags(&self) -> Vec<String> {
+        let mut tags: Vec<String> = Vec::new();
+        for word in self.title.split_whitespace() {
+            if let Some(tag) = tag_name(word)
+                && !tags.contains(&tag)
+            {
+                tags.push(tag);
+            }
+        }
+        tags
+    }
+
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags().iter().any(|t| t == tag)
+    }
+
+    /// The title without its `#tags`, as it's shown in the list.
+    pub fn plain_title(&self) -> String {
+        let mut text = self
+            .title
+            .split_whitespace()
+            .filter(|word| tag_name(word).is_none())
+            .collect::<Vec<_>>()
+            .join(" ");
+        for tag in &self.bad_tags {
+            if !text.is_empty() {
+                text.push(' ');
+            }
+            text.push_str(tag);
+        }
+        text
+    }
+
     /// Ticks it off (today), or un-ticks it.
     pub fn toggle_done(&self, today: NaiveDate) -> Change {
         let line = if self.done {
@@ -424,6 +458,25 @@ pub fn note_lines(note: &str) -> Vec<String> {
         .filter(|l| !l.is_empty())
         .map(|l| format!("    {l}"))
         .collect()
+}
+
+/// A word like `#kanhwa` or `#side-project`: a `#`, a letter, then letters,
+/// digits, `-` or `_`. Gives the tag in lower case, without the `#`. `#3` isn't
+/// a tag.
+pub fn tag_name(word: &str) -> Option<String> {
+    let name = word.strip_prefix('#')?;
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    let ok = first.is_alphabetic() && chars.all(|c| c.is_alphanumeric() || c == '-' || c == '_');
+    ok.then(|| name.to_lowercase())
+}
+
+/// Every tag on the todos, sorted.
+pub fn all_tags(todos: &[Todo]) -> Vec<String> {
+    let mut tags: Vec<String> = todos.iter().flat_map(Todo::tags).collect();
+    tags.sort();
+    tags.dedup();
+    tags
 }
 
 fn one_line(text: &str) -> String {

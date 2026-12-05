@@ -148,19 +148,40 @@ impl TodoApp {
         }
     }
 
-    fn switch_to(&mut self, screen: Screen) {
-        if self.screen != screen {
-            self.screen = screen;
+    /// Opens a tag's page.
+    fn open_tag(&mut self, tag: String) {
+        if self.store.filter.as_ref() != Some(&tag) {
+            self.store.set_filter(Some(tag));
             self.selected = None;
             self.editing = None;
         }
     }
 
+    fn switch_to(&mut self, screen: Screen) {
+        if self.screen != screen || self.store.filter.is_some() {
+            self.screen = screen;
+            self.store.set_filter(None);
+            self.selected = None;
+            self.editing = None;
+        }
+    }
+
+    /// Today is showing (not a tag's page).
+    fn on_today(&self) -> bool {
+        self.screen == Screen::Today && self.store.filter.is_none()
+    }
+
+    /// The sections showing: the screen's, or the tag page's.
+    fn shown(&self) -> &[todo_core::Section] {
+        match self.store.filter {
+            Some(_) => &self.store.tag_page,
+            None => self.store.screens.get(self.screen),
+        }
+    }
+
     /// The todos on the current screen, in the order they're shown.
     fn visible(&self) -> Vec<&Todo> {
-        self.store
-            .screens
-            .get(self.screen)
+        self.shown()
             .iter()
             .flat_map(|s| &s.rows)
             .map(|r| &self.store.todos[r.todo])
@@ -175,7 +196,7 @@ impl TodoApp {
     /// The todos just before and after a row, in the same section.
     fn neighbours(&self, position: usize) -> (Option<Todo>, Option<Todo>) {
         let mut start = 0;
-        for section in self.store.screens.get(self.screen) {
+        for section in self.shown() {
             let end = start + section.rows.len();
             if (start..end).contains(&position) {
                 let at = |i: usize| Some(self.store.todos[section.rows[i].todo].clone());
@@ -291,7 +312,7 @@ impl TodoApp {
             Action::Delete(todo) => {
                 self.store.change(todo.delete());
                 self.store
-                    .say(format!("Deleted “{}” · ⌘Z to undo", todo.title));
+                    .say(format!("Deleted “{}” · ⌘Z to undo", todo.plain_title()));
                 // Keep the selection in range.
                 let count = self.visible().len();
                 self.selected = self
@@ -303,10 +324,20 @@ impl TodoApp {
     }
 
     fn add(&mut self) {
-        let text = self.add_text.trim();
+        let mut text = self.add_text.trim().to_owned();
         if text.is_empty() {
             return;
         }
+        // While only one tag's todos show, a new todo gets that tag.
+        if let Some(tag) = &self.store.filter
+            && !text
+                .split_whitespace()
+                .any(|w| todo_core::tag_name(w).as_ref() == Some(tag))
+        {
+            text.push_str(" #");
+            text.push_str(tag);
+        }
+        let text = text.as_str();
         let today = self.store.today;
         let change = match split_typed_slot(text) {
             // "9-11 Reply to Sam": a time means a day, today unless tomorrow was picked.
@@ -384,7 +415,7 @@ impl TodoApp {
         };
         let up = ctx.input_mut(|i| i.consume_key(move_keys, Key::ArrowUp));
         let down = ctx.input_mut(|i| i.consume_key(move_keys, Key::ArrowDown));
-        if (up || down) && self.screen != Screen::Done {
+        if (up || down) && self.screen != Screen::Done && self.store.filter.is_none() {
             self.move_selected(up);
             return;
         }
@@ -447,8 +478,36 @@ impl TodoApp {
                         Screen::Done => 0,
                         _ => self.store.screens.open_count(screen, &self.store.todos),
                     };
-                    if sidebar_item(ui, p, screen.name(), count, self.screen == screen).clicked() {
+                    let chosen = self.screen == screen && self.store.filter.is_none();
+                    if sidebar_item(ui, p, screen.name(), count, chosen).clicked() {
                         self.switch_to(screen);
+                    }
+                }
+                // Tags: click one to see only its todos, click it again for all.
+                let mut tags = self.store.tags.clone();
+                if let Some(tag) = &self.store.filter
+                    && !tags.contains(tag)
+                {
+                    tags.push(tag.clone());
+                }
+                if !tags.is_empty() {
+                    ui.add_space(16.0);
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(RichText::new("Tags").size(11.5).color(p.secondary));
+                    });
+                    ui.add_space(2.0);
+                }
+                for tag in tags {
+                    let count = self
+                        .store
+                        .todos
+                        .iter()
+                        .filter(|t| !t.done && t.has_tag(&tag))
+                        .count();
+                    let chosen = self.store.filter.as_ref() == Some(&tag);
+                    if sidebar_item(ui, p, &format!("#{tag}"), count, chosen).clicked() {
+                        self.open_tag(tag);
                     }
                 }
                 ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
@@ -540,7 +599,8 @@ impl TodoApp {
             }
 
             ui.allocate_ui(vec2(width, 0.0), |ui| {
-                let on_today = self.screen == Screen::Today;
+                // A tag's page has the add field too; new todos get the tag.
+                let on_today = self.on_today() || self.store.filter.is_some();
                 // On Today the add field sits on the right of the title, when
                 // there's room; otherwise under it, in line with the rows.
                 let beside = on_today && width >= WIDE_HEADER;
@@ -593,23 +653,39 @@ impl TodoApp {
     /// they take up.
     fn header(&self, ui: &mut egui::Ui, p: &Palette, space_after: f32) -> Rect {
         let today = self.store.today;
+        let name = match &self.store.filter {
+            Some(tag) => format!("#{tag}"),
+            None => self.screen.name().to_owned(),
+        };
         let mut rect = ui
             .label(
-                RichText::new(self.screen.name())
+                RichText::new(name)
                     .size(26.0)
                     .variation("wght", 700.0)
                     .color(p.text),
             )
             .rect;
-        if self.screen == Screen::Today {
+        let subtitle = match &self.store.filter {
+            Some(tag) => {
+                let open = self
+                    .store
+                    .todos
+                    .iter()
+                    .filter(|t| !t.done && t.has_tag(tag))
+                    .count();
+                Some(match open {
+                    1 => "1 to do".to_owned(),
+                    n => format!("{n} to do"),
+                })
+            }
+            None if self.screen == Screen::Today => Some(today.format("%A %-d %B").to_string()),
+            None => None,
+        };
+        if let Some(subtitle) = subtitle {
             ui.add_space(1.0);
             rect = rect.union(
-                ui.label(
-                    RichText::new(today.format("%A %-d %B").to_string())
-                        .size(13.0)
-                        .color(p.secondary),
-                )
-                .rect,
+                ui.label(RichText::new(subtitle).size(13.0).color(p.secondary))
+                    .rect,
             );
         }
         ui.add_space(space_after);
@@ -814,12 +890,18 @@ impl TodoApp {
 
     fn sections(&mut self, ui: &mut egui::Ui, p: &Palette, actions: &mut Vec<Action>) {
         self.spots.clear();
-        let on_today = self.screen == Screen::Today;
+        let on_today = self.on_today();
+        let tag_page = self.store.filter.is_some();
         // Today has a time column on the left.
         let indent = if on_today { GUTTER } else { 0.0 };
-        let sections = self.store.screens.get(self.screen);
+        // Borrows only the store, so rows can still change the rest.
+        let sections = match self.store.filter {
+            Some(_) => &self.store.tag_page[..],
+            None => self.store.screens.get(self.screen),
+        };
         if sections.is_empty() {
             let empty = match self.screen {
+                _ if tag_page => "Nothing with this tag.",
                 Screen::Today => "Nothing for today.",
                 Screen::Upcoming => "Nothing coming up.",
                 Screen::Someday => "Nothing for someday.",
@@ -842,7 +924,8 @@ impl TodoApp {
         let cx = RowCx {
             blocks: &blocks,
             twelve_hour: self.twelve_hour,
-            draggable: self.screen != Screen::Done,
+            draggable: self.screen != Screen::Done && !tag_page,
+            filter: self.store.filter.as_deref(),
         };
 
         let mut position = 0;
@@ -855,7 +938,7 @@ impl TodoApp {
                 }
             } else {
                 // The screen's own title already says "Someday".
-                let titled = section.kind != SectionKind::Someday;
+                let titled = section.kind != SectionKind::Someday || tag_page;
                 if n > 0 || titled {
                     ui.add_space(if n == 0 { 10.0 } else { 22.0 });
                 }
@@ -1008,7 +1091,7 @@ impl TodoApp {
                         .inner_margin(egui::Margin::symmetric(10, 5))
                         .shadow(ui.style().visuals.popup_shadow)
                         .show(ui, |ui| {
-                            ui.label(RichText::new(&drag.todo.title).size(13.0).color(p.text));
+                            ui.label(RichText::new(drag.todo.plain_title()).size(13.0).color(p.text));
                         });
                 });
         }
@@ -1095,7 +1178,7 @@ impl TodoApp {
                 );
                 ui.add_space(2.0);
                 ui.label(
-                    RichText::new(&timing.todo.title)
+                    RichText::new(timing.todo.plain_title())
                         .size(12.5)
                         .color(p.secondary),
                 );
@@ -1404,6 +1487,8 @@ struct RowCx<'a> {
     twelve_hour: bool,
     /// Rows can be dragged to reorder them (not on Done).
     draggable: bool,
+    /// The tag being filtered on, which rows don't need to repeat.
+    filter: Option<&'a str>,
 }
 
 /// Lays out `add` with space on its left, and returns the rect it used.
@@ -1557,17 +1642,33 @@ fn todo_row(
     } else {
         p.secondary
     };
-    let label_galley =
-        egui::WidgetText::from(RichText::new(label_text).size(12.5).color(label_color))
-            .into_galley(
-                ui,
-                Some(TextWrapMode::Extend),
-                f32::INFINITY,
-                TextStyle::Body,
-            );
+    // Its tags, in a quieter colour, before the label.
+    let tags: Vec<String> = todo
+        .tags()
+        .into_iter()
+        .filter(|t| Some(t.as_str()) != cx.filter)
+        .map(|t| format!("#{t}"))
+        .collect();
+    let mut label_job = egui::text::LayoutJob::default();
+    let font = FontId::proportional(12.5);
+    if !tags.is_empty() {
+        label_job.append(
+            &tags.join(" "),
+            0.0,
+            egui::TextFormat::simple(font.clone(), p.secondary),
+        );
+    }
+    if !label_text.is_empty() {
+        label_job.append(
+            label_text,
+            if tags.is_empty() { 0.0 } else { 10.0 },
+            egui::TextFormat::simple(font, label_color),
+        );
+    }
+    let label_galley = ui.fonts_mut(|f| f.layout_job(label_job));
     let text_width = (width - TEXT_X - label_galley.size().x - right_pad - 16.0).max(80.0);
 
-    let full_title = todo.full_title();
+    let full_title = todo.plain_title();
     let title = if full_title.is_empty() {
         "Untitled".to_owned()
     } else {
